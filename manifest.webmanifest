@@ -1,0 +1,20 @@
+{
+  "name": "BTech Fix — Workshop",
+  "short_name": "BTech Fix",
+  "description": "Laptop Chip-Level Repair Workshop Management System — jobs, warranty, invoices, WhatsApp",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f7fb",
+  "theme_color": "#1d4ed8",
+  "lang": "si",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

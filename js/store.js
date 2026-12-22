@@ -1,0 +1,807 @@
+/* store.js — data model, persistence and business rules */
+
+const STORE_KEY = "btechfix.db.v1";
+
+const STATUS_FLOW = {
+  NORMAL: ["Received", "Diagnosing", "Waiting Approval", "Waiting Parts", "Repairing",
+           "QC Testing", "Ready for Collection", "Delivered", "Returned No Fix"],
+  WARRANTY: ["Warranty Claim Received", "Warranty Diagnosing", "Warranty Repairing",
+             "Warranty QC", "Ready (Warranty)", "Closed (Warranty)"]
+};
+const FINAL_STATUS = ["Delivered", "Returned No Fix", "Closed (Warranty)"];
+const READY_STATUS = ["Ready for Collection", "Ready (Warranty)"];
+
+const STATUS_BADGE = {
+  "Received": "badge-neutral",
+  "Diagnosing": "badge-info",
+  "Waiting Approval": "badge-warn",
+  "Waiting Parts": "badge-warn",
+  "Repairing": "badge-info",
+  "QC Testing": "badge-info",
+  "Ready for Collection": "badge-ok",
+  "Delivered": "badge-brand",
+  "Returned No Fix": "badge-danger",
+  "Warranty Claim Received": "badge-violet",
+  "Warranty Diagnosing": "badge-violet",
+  "Warranty Repairing": "badge-violet",
+  "Warranty QC": "badge-violet",
+  "Ready (Warranty)": "badge-ok",
+  "Closed (Warranty)": "badge-brand"
+};
+
+const DEFAULT_TEMPLATES = {
+  si: {
+    intake:
+      "ආයුබෝවන් {customer} 👋\n\n" +
+      "ඔබගේ {device} උපාංගය {shop} වෙත භාරගෙන ඇත.\n\n" +
+      "🔖 Job ID: {job_id}\n" +
+      "🛠 දෝෂය: {fault}\n" +
+      "💰 ඇස්තමේන්තුව: {amount}\n\n" +
+      "අලුත්වැඩියාවේ තත්ත්වය පිළිබඳව අපි ඔබට දැනුම් දෙන්නෙමු.\n\n" +
+      "{shop} | {phone}",
+    status:
+      "ආයුබෝවන් {customer} 👋\n\n" +
+      "{job_id} — {device}\n" +
+      "📌 වර්තමාන තත්ත්වය: {status}\n" +
+      "{note}\n\n" +
+      "{shop} | {phone}",
+    ready:
+      "ආයුබෝවන් {customer} 👋\n\n" +
+      "ඔබගේ {device} ({job_id}) එකතු කරගැනීමට සූදානම් ✅\n" +
+      "💰 ගෙවීමට ඇති මුදල: {amount}\n\n" +
+      "🕘 වැඩපොළ විවෘත වේලාවන්: {hours}\n" +
+      "එම වේලාවන් තුළ එකතු කරගන්න.\n\n" +
+      "{shop} | {phone}",
+    invoice:
+      "ආයුබෝවන් {customer} 👋\n\n" +
+      "{job_id} සඳහා බිල්පත:\n" +
+      "💰 මුළු එකතුව: {amount}\n\n" +
+      "ඔබගේ විශ්වාසයට ස්තූතියි!\n" +
+      "{shop} | {phone}",
+    warranty:
+      "ආයුබෝවන් {customer} 👋\n\n" +
+      "{job_id} ({device}) සඳහා වොරන්ටි {warranty_expiry} දක්වා වලංගුයි 🛡\n\n" +
+      "වොරන්ටි ආවරණය අලුත්වැඩියා කළ දෝෂයට පමණක් අදාළ වේ.\n\n" +
+      "{shop} | {phone}",
+    delivered:
+      "ආයුබෝවන් {customer} 👋\n\n" +
+      "{device} ({job_id}) භාරදීම සම්පූර්ණයි ✅\n" +
+      "🛡 වොරන්ටි: {warranty_expiry} දක්වා\n\n" +
+      "ස්තූතියි!\n" +
+      "{shop} | {phone}"
+  },
+  en: {
+    intake:
+      "Hello {customer} 👋\n\n" +
+      "Your {device} has been received at {shop}.\n\n" +
+      "🔖 Job ID: {job_id}\n" +
+      "🛠 Reported fault: {fault}\n" +
+      "💰 Estimate: {amount}\n\n" +
+      "We will keep you updated on the repair status.\n\n" +
+      "{shop} | {phone}",
+    status:
+      "Hello {customer} 👋\n\n" +
+      "{job_id} — {device}\n" +
+      "📌 Current status: {status}\n" +
+      "{note}\n\n" +
+      "{shop} | {phone}",
+    ready:
+      "Hello {customer} 👋\n\n" +
+      "Your {device} ({job_id}) is ready for collection ✅\n" +
+      "💰 Amount due: {amount}\n\n" +
+      "🕘 Workshop hours: {hours}\n" +
+      "Please collect it during these hours.\n\n" +
+      "{shop} | {phone}",
+    invoice:
+      "Hello {customer} 👋\n\n" +
+      "Invoice for {job_id}:\n" +
+      "💰 Total: {amount}\n\n" +
+      "Thank you for your trust!\n" +
+      "{shop} | {phone}",
+    warranty:
+      "Hello {customer} 👋\n\n" +
+      "Warranty for {job_id} ({device}) is valid until {warranty_expiry} 🛡\n\n" +
+      "Coverage applies only to the repaired fault.\n\n" +
+      "{shop} | {phone}",
+    delivered:
+      "Hello {customer} 👋\n\n" +
+      "{device} ({job_id}) has been delivered ✅\n" +
+      "🛡 Warranty: valid until {warranty_expiry}\n\n" +
+      "Thank you!\n" +
+      "{shop} | {phone}"
+  }
+};
+
+/* Shops / dealers that bring devices in (editable in the Customers page) */
+const SEED_CUSTOMERS = [
+  { name: "Eworld", area: "Wellawatta" },
+  { name: "Canocom", area: "Rathmalana" },
+  { name: "Vision Technology", area: "Battaramulla" },
+  { name: "Lanka Laptop House", area: "Dehiwala" },
+  { name: "Modern Computer", area: "Wattala" },
+  { name: "EPG Technology", area: "Dehiwala" },
+  { name: "Laptop City", area: "Unity Plaza" }
+];
+
+/* Public business details (Google Maps / Business Profile listing for "BTech",
+   Computer repair service, Dehiwala · collected 2026-12-21; see tests/web-facts.json).
+   Everything stays editable in Settings. */
+const DEFAULT_SETTINGS = {
+  shopName: "BTech Fix",
+  tagline: "Laptop Chip-Level Repair",
+  address: "Dehiwala, Colombo 10350, Sri Lanka",
+  shopPhone: "+94 76 772 5492",
+  email: "",
+  hoursSi: "සඳුදා–සිකුරාදා 9:30 පෙ.ව. – 5:30 ප.ව. · සෙන–ඉරි නිවාඩු",
+  hoursEn: "Mon–Fri 9:30 AM – 5:30 PM · Sat–Sun closed",
+  currency: "Rs.",
+  defaultWarrantyDays: 30,
+  jobPrefix: "JOB",
+  laborDefault: 0,
+  checkFeeDefault: 0,
+  lang: "si",
+  telegram: { token: "", chatId: "", alerts: false, autoBackup: false },
+  lookupProxy: "",
+  templates: DEFAULT_TEMPLATES,
+  lastBackupAt: "",
+  lastAutoBackupDate: "",
+  customersSeeded: false,
+  businessInfoSeeded: false
+};
+
+function blankDB() {
+  return {
+    app: "BTechFix",
+    schema: 1,
+    createdAt: new Date().toISOString(),
+    settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+    counters: {},
+    jobs: [],
+    customers: [],
+    audit: []
+  };
+}
+
+const Store = (() => {
+  let db = null;
+
+  function deepMerge(base, extra) {
+    const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
+    if (!extra || typeof extra !== "object") return out;
+    for (const k in extra) {
+      if (extra[k] && typeof extra[k] === "object" && !Array.isArray(extra[k]) &&
+          base && typeof base[k] === "object" && base[k] !== null) {
+        out[k] = deepMerge(base[k], extra[k]);
+      } else {
+        out[k] = extra[k];
+      }
+    }
+    return out;
+  }
+
+  function init() {
+    let raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (e) { raw = null; }
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        db = deepMerge(blankDB(), parsed);
+      } catch (e) {
+        console.error("Corrupt database, starting fresh", e);
+        db = blankDB();
+      }
+    } else {
+      db = blankDB();
+    }
+    if (!db.settings.templates) db.settings.templates = JSON.parse(JSON.stringify(DEFAULT_TEMPLATES));
+    for (const l of ["si", "en"]) {
+      if (!db.settings.templates[l]) db.settings.templates[l] = {};
+      for (const k in DEFAULT_TEMPLATES[l]) {
+        if (!db.settings.templates[l][k]) db.settings.templates[l][k] = DEFAULT_TEMPLATES[l][k];
+      }
+    }
+    if (!Array.isArray(db.jobs)) db.jobs = [];
+    if (!Array.isArray(db.customers)) db.customers = [];
+    if (!Array.isArray(db.audit)) db.audit = [];
+    if (!db.settings.customersSeeded) {
+      SEED_CUSTOMERS.forEach(c => insertCustomer({ name: c.name, area: c.area, type: "shop" }));
+      db.settings.customersSeeded = true;
+      save();
+    }
+    if (!db.settings.businessInfoSeeded) {
+      // Existing local databases from before the public listing lookup: fill only
+      // untouched blanks / old placeholder values; never overwrite custom details.
+      if (!String(db.settings.shopPhone || "").trim()) db.settings.shopPhone = DEFAULT_SETTINGS.shopPhone;
+      if (!String(db.settings.address || "").trim() || db.settings.address === "Dehiwala, Sri Lanka") {
+        db.settings.address = DEFAULT_SETTINGS.address;
+      }
+      db.settings.businessInfoSeeded = true;
+      save();
+    }
+    return db;
+  }
+
+  function save() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(db));
+      return true;
+    } catch (e) {
+      console.error("Save failed", e);
+      return false;
+    }
+  }
+
+  function data() { return db; }
+  function settings() { return db.settings; }
+
+  function audit(type, text, jobId) {
+    db.audit.unshift({ at: new Date().toISOString(), type: type, text: text, jobId: jobId || "" });
+    if (db.audit.length > 4000) db.audit.length = 4000;
+  }
+
+  /* ---------- ids ---------- */
+  function year() { return String(new Date().getFullYear()); }
+
+  function nextJobId() {
+    const y = year();
+    const prefix = (db.settings.jobPrefix || "JOB").toUpperCase();
+    let seq = Number(db.counters["job" + y] || 0);
+    let id;
+    do {
+      seq += 1;
+      id = prefix + "-" + y + "-" + String(seq).padStart(3, "0");
+    } while (db.jobs.some(j => j.id === id));
+    db.counters["job" + y] = seq;
+    return id;
+  }
+
+  function peekJobId() {
+    const y = year();
+    const prefix = (db.settings.jobPrefix || "JOB").toUpperCase();
+    let seq = Number(db.counters["job" + y] || 0);
+    let id;
+    do {
+      seq += 1;
+      id = prefix + "-" + y + "-" + String(seq).padStart(3, "0");
+    } while (db.jobs.some(j => j.id === id));
+    return id;
+  }
+
+  function nextInvoiceNo() {
+    const y = year();
+    let seq = Number(db.counters["inv" + y] || 0);
+    let no;
+    do {
+      seq += 1;
+      no = "INV-" + y + "-" + String(seq).padStart(3, "0");
+    } while (db.jobs.some(j => j.invoice && j.invoice.no === no));
+    db.counters["inv" + y] = seq;
+    return no;
+  }
+
+  function nextClaimId(parentId) {
+    const existing = db.jobs.filter(j => j.parentId === parentId).length;
+    let n = existing + 1;
+    let id;
+    do {
+      id = parentId + "-W" + n;
+      n += 1;
+    } while (db.jobs.some(j => j.id === id));
+    return id;
+  }
+
+  /* ---------- jobs ---------- */
+  function jobs() {
+    return db.jobs.slice().sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  }
+
+  function job(id) { return db.jobs.find(j => j.id === id) || null; }
+
+  function addJob(input) {
+    const now = new Date().toISOString();
+    const j = Object.assign({
+      id: nextJobId(),
+      type: "NORMAL",
+      parentId: null,
+      coverage: "",
+      warrantyPolicy: "keep",
+      createdAt: now,
+      updatedAt: now,
+      customer: { name: "", phone: "", altPhone: "", address: "" },
+      device: { brand: "", model: "", serial: "", type: "Laptop" },
+      accessories: {},
+      fault: "",
+      condition: "",
+      checkFee: 0,
+      advance: 0,
+      status: "Received",
+      statusHistory: [{ status: "Received", note: "", at: now }],
+      techNotes: "",
+      customerNote: "",
+      parts: [],
+      labor: 0,
+      discount: 0,
+      payments: [],
+      invoice: null,
+      warranty: { days: Number(db.settings.defaultWarrantyDays) || 0, start: "", expiry: "" },
+      deliveredAt: "",
+      photos: [],
+      waLog: []
+    }, input || {});
+    j.statusHistory = j.statusHistory || [{ status: j.status, note: "", at: now }];
+    db.jobs.push(j);
+    audit("job.create", "Job created: " + j.id + " — " + (j.customer.name || ""), j.id);
+    upsertCustomerForJob(j);
+    save();
+    return j;
+  }
+
+  function updateJob(id, patch) {
+    const j = job(id);
+    if (!j) return null;
+    Object.assign(j, patch);
+    j.updatedAt = new Date().toISOString();
+    save();
+    return j;
+  }
+
+  function deleteJob(id) {
+    const idx = db.jobs.findIndex(j => j.id === id);
+    if (idx < 0) return false;
+    const j = db.jobs[idx];
+    db.jobs.splice(idx, 1);
+    audit("job.delete", "Job deleted: " + j.id, j.id);
+    save();
+    return true;
+  }
+
+  /* ---------- customers ---------- */
+  function nextCustomerId() {
+    let seq = Number(db.counters.customer || 0);
+    let id;
+    do {
+      seq += 1;
+      id = "CUS-" + String(seq).padStart(3, "0");
+    } while (db.customers.some(c => c.id === id));
+    db.counters.customer = seq;
+    return id;
+  }
+
+  function insertCustomer(d) {
+    const now = new Date().toISOString();
+    const c = {
+      id: nextCustomerId(),
+      name: String((d && d.name) || "").trim(),
+      phone: String((d && d.phone) || "").trim(),
+      altPhone: String((d && d.altPhone) || "").trim(),
+      address: String((d && d.address) || "").trim(),
+      area: String((d && d.area) || "").trim(),
+      type: (d && d.type) || "shop",
+      notes: String((d && d.notes) || "").trim(),
+      createdAt: now
+    };
+    if (!Array.isArray(db.customers)) db.customers = [];
+    db.customers.push(c);
+    return c;
+  }
+
+  function customers() {
+    return (db.customers || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  function customer(id) {
+    return (db.customers || []).find(c => c.id === id) || null;
+  }
+
+  function addCustomer(d) {
+    const c = insertCustomer(d);
+    audit("customer.add", "Customer added: " + c.name + (c.area ? " (" + c.area + ")" : ""), "");
+    save();
+    return c;
+  }
+
+  function updateCustomer(id, patch) {
+    const c = customer(id);
+    if (!c) return null;
+    const p = patch || {};
+    ["name", "phone", "altPhone", "address", "area", "type", "notes"].forEach(k => {
+      if (p[k] !== undefined) c[k] = String(p[k] || "").trim();
+    });
+    save();
+    return c;
+  }
+
+  function deleteCustomer(id) {
+    const idx = (db.customers || []).findIndex(c => c.id === id);
+    if (idx < 0) return false;
+    const c = db.customers[idx];
+    db.customers.splice(idx, 1);
+    audit("customer.delete", "Customer deleted: " + c.name, "");
+    save();
+    return true;
+  }
+
+  function findCustomerMatch(name, phone) {
+    const n = String(name || "").trim().toLowerCase();
+    const p = digits(phone);
+    return (db.customers || []).find(c =>
+      (p && p.length >= 9 && digits(c.phone) === p) ||
+      (n && c.name.trim().toLowerCase() === n)) || null;
+  }
+
+  function upsertCustomerForJob(job) {
+    let c = job.customerId ? customer(job.customerId) : null;
+    if (!c) c = findCustomerMatch(job.customer.name, job.customer.phone);
+    if (c) {
+      if (!c.phone && job.customer.phone) c.phone = job.customer.phone;
+      if (!c.address && job.customer.address) c.address = job.customer.address;
+      job.customerId = c.id;
+      save();
+      return c;
+    }
+    c = insertCustomer({
+      name: job.customer.name, phone: job.customer.phone, altPhone: job.customer.altPhone,
+      address: job.customer.address, type: "individual"
+    });
+    job.customerId = c.id;
+    audit("customer.add", "Customer auto-added from job " + job.id + ": " + c.name, job.id);
+    save();
+    return c;
+  }
+
+  function customerJobs(c) {
+    if (!c) return [];
+    const cp = digits(c.phone);
+    const cn = String(c.name || "").trim().toLowerCase();
+    return jobs().filter(j =>
+      j.customerId === c.id ||
+      (cp && cp.length >= 9 && digits(j.customer.phone) === cp) ||
+      (cn && String(j.customer.name || "").trim().toLowerCase() === cn));
+  }
+
+  function customerStats(c) {
+    const list = customerJobs(c);
+    let paid = 0, due = 0;
+    list.forEach(j => { const tt = totals(j); paid += tt.paid; due += tt.balance; });
+    return { jobs: list.length, paid: paid, due: due };
+  }
+
+  /* ---------- totals ---------- */
+  function totals(j) {
+    const parts = Array.isArray(j.parts) ? j.parts : [];
+    const partsBillable = parts.reduce((s, p) => s + (p.billable === false ? 0 : (Number(p.qty) || 0) * (Number(p.price) || 0)), 0);
+    const partsCogs = parts.reduce((s, p) => s + (Number(p.qty) || 0) * (Number(p.cost) || 0), 0);
+    const labor = Number(j.labor) || 0;
+    const discount = Number(j.discount) || 0;
+    const checkFee = Number(j.checkFee) || 0;
+    const covered = j.type === "WARRANTY" && j.coverage === "covered";
+    const subtotal = partsBillable + labor + checkFee;
+    const total = covered ? 0 : Math.max(0, subtotal - discount);
+    const advance = Number(j.advance) || 0;
+    const payments = (j.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const paid = covered ? 0 : advance + payments;
+    const balance = covered ? 0 : Math.max(0, total - paid);
+    const profit = covered ? 0 - partsCogs : paid - partsCogs;
+    return { partsBillable, partsCogs, labor, checkFee, discount, subtotal, total, advance, payments, paid, balance, profit, covered };
+  }
+
+  function isFinal(j) { return FINAL_STATUS.indexOf(j.status) >= 0; }
+  function isReady(j) { return READY_STATUS.indexOf(j.status) >= 0; }
+
+  function kpis() {
+    const all = db.jobs;
+    const month = new Date().toISOString().slice(0, 7);
+    let revenue = 0, monthRevenue = 0, warrantyOpen = 0, inProgress = 0, ready = 0, delivered = 0, claims = 0;
+    for (const j of all) {
+      const tt = totals(j);
+      if (j.type === "WARRANTY") claims += 1;
+      if (j.type === "WARRANTY" && !isFinal(j)) warrantyOpen += 1;
+      if (isReady(j)) ready += 1;
+      else if (!isFinal(j)) inProgress += 1;
+      if (j.status === "Delivered" || j.status === "Closed (Warranty)") {
+        delivered += 1;
+        revenue += tt.paid;
+        if ((j.deliveredAt || "").slice(0, 7) === month) monthRevenue += tt.paid;
+      }
+    }
+    return { total: all.length, inProgress, ready, delivered, claims, warrantyOpen, revenue, monthRevenue };
+  }
+
+  /* ---------- status ---------- */
+  function setStatus(id, status, note, opts) {
+    const j = job(id);
+    if (!j) return null;
+    const now = new Date().toISOString();
+    j.status = status;
+    j.updatedAt = now;
+    if (note != null) j.customerNote = note;
+    j.statusHistory.push({ status: status, note: note || "", at: now });
+
+    if (status === "Delivered" || status === "Closed (Warranty)") {
+      j.deliveredAt = now;
+      const days = Number(j.warranty && j.warranty.days) || 0;
+      if (j.type === "WARRANTY" && j.parentId) {
+        const parent = job(j.parentId);
+        if (j.warrantyPolicy === "reset" && days > 0) {
+          j.warranty.start = now;
+          j.warranty.expiry = addDays(now, days);
+        } else if (parent && parent.warranty && parent.warranty.expiry) {
+          j.warranty.start = j.warranty.start || (parent.warranty.start || "");
+          j.warranty.expiry = parent.warranty.expiry;
+        } else if (days > 0) {
+          j.warranty.start = now;
+          j.warranty.expiry = addDays(now, days);
+        }
+      } else if (days > 0) {
+        j.warranty.start = now;
+        j.warranty.expiry = addDays(now, days);
+      }
+      // Paid jobs get an auto invoice on delivery; a covered warranty claim is Rs. 0.00 (credit receipt only).
+      if ((status === "Delivered" || status === "Closed (Warranty)") && !j.invoice &&
+          !(j.type === "WARRANTY" && j.coverage === "covered")) {
+        j.invoice = { no: nextInvoiceNo(), issuedAt: now };
+      }
+    }
+    audit("job.status", j.id + " → " + status, j.id);
+    save();
+    return j;
+  }
+
+  function addDays(iso, days) {
+    const d = new Date(iso);
+    d.setDate(d.getDate() + Number(days || 0));
+    return d.toISOString();
+  }
+
+  function warrantyInfo(j) {
+    const w = j.warranty || {};
+    if (!w.expiry) return { state: "none", daysLeft: 0, expiry: "" };
+    const ms = new Date(w.expiry).getTime() - Date.now();
+    const daysLeft = Math.ceil(ms / 86400000);
+    return { state: daysLeft >= 0 ? "valid" : "expired", daysLeft: daysLeft, expiry: w.expiry };
+  }
+
+  /* ---------- warranty claims ---------- */
+  function spawnClaim(parentId, coverage, policy) {
+    const parent = job(parentId);
+    if (!parent) return { ok: false, error: "parent" };
+    if (parent.status !== "Delivered") return { ok: false, error: "delivered" };
+    const now = new Date().toISOString();
+    const id = nextClaimId(parentId);
+    const claim = {
+      id: id,
+      type: "WARRANTY",
+      parentId: parentId,
+      coverage: coverage === "paid" ? "paid" : "covered",
+      warrantyPolicy: policy === "reset" ? "reset" : "keep",
+      createdAt: now,
+      updatedAt: now,
+      customer: JSON.parse(JSON.stringify(parent.customer)),
+      device: JSON.parse(JSON.stringify(parent.device)),
+      accessories: {},
+      fault: coverage === "paid"
+        ? "Warranty claim — new damage (parent " + parentId + ")"
+        : "Warranty claim — same fault (parent " + parentId + ")",
+      condition: "",
+      checkFee: 0,
+      advance: 0,
+      status: "Warranty Claim Received",
+      statusHistory: [{ status: "Warranty Claim Received", note: "", at: now }],
+      techNotes: "",
+      customerNote: "",
+      parts: [],
+      labor: 0,
+      discount: 0,
+      payments: [],
+      invoice: null,
+      warranty: {
+        days: Number(parent.warranty && parent.warranty.days) || Number(db.settings.defaultWarrantyDays) || 0,
+        start: "",
+        expiry: policy === "reset" ? "" : ((parent.warranty && parent.warranty.expiry) || "")
+      },
+      deliveredAt: "",
+      photos: [],
+      waLog: []
+    };
+    db.jobs.push(claim);
+    audit("warranty.create", "Warranty claim " + id + " from " + parentId + " (" + claim.coverage + ")", id);
+    save();
+    return { ok: true, job: claim };
+  }
+
+  function claimsFor(parentId) {
+    return db.jobs.filter(j => j.parentId === parentId)
+      .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""));
+  }
+
+  /* ---------- search ---------- */
+  function digits(s) { return String(s || "").replace(/\D/g, ""); }
+
+  function matches(j, q) {
+    if (!q) return true;
+    const needle = q.toLowerCase().trim();
+    const dq = digits(needle);
+    const hay = [
+      j.id, j.customer.name, j.customer.phone, j.customer.altPhone,
+      j.device.brand, j.device.model, j.device.serial,
+      (j.invoice && j.invoice.no) || "", j.fault
+    ].join(" ").toLowerCase();
+    if (hay.indexOf(needle) >= 0) return true;
+    if (dq && dq.length >= 3) {
+      const phones = digits(j.customer.phone) + " " + digits(j.customer.altPhone) + " " + digits(j.device.serial);
+      if (phones.indexOf(dq) >= 0) return true;
+      // Staff usually type local format (0771234567) while numbers are stored as +94 77 123 4567
+      if (dq.indexOf("0") === 0 && phones.indexOf("94" + dq.slice(1)) >= 0) return true;
+    }
+    return false;
+  }
+
+  function findParentCandidates(q) {
+    return db.jobs.filter(j => j.type === "NORMAL" && j.status === "Delivered" && matches(j, q));
+  }
+
+  /* ---------- backup ---------- */
+  function exportObject() {
+    db.settings.lastBackupAt = new Date().toISOString();
+    save();
+    // Deep copy so callers (and tests) hold an independent snapshot
+    return JSON.parse(JSON.stringify({
+      app: "BTechFix",
+      schema: 1,
+      exportedAt: new Date().toISOString(),
+      settings: db.settings,
+      counters: db.counters,
+      jobs: db.jobs,
+      customers: db.customers,
+      audit: db.audit
+    }));
+  }
+
+  function backupJSON() { return JSON.stringify(exportObject(), null, 2); }
+
+  function backupFilename() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return "btech_fix_backup_" + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      "_" + pad(d.getHours()) + pad(d.getMinutes()) + ".json";
+  }
+
+  function importObject(obj, mode) {
+    const src = obj && obj.jobs ? obj : (obj && obj.data && obj.data.jobs ? obj.data : null);
+    if (!src || !Array.isArray(src.jobs)) return { ok: false, error: "invalid" };
+    if (mode === "merge") {
+      let added = 0;
+      const ids = new Set(db.jobs.map(j => j.id));
+      for (const j of src.jobs) {
+        if (!ids.has(j.id)) { db.jobs.push(j); ids.add(j.id); added += 1; }
+      }
+      if (Array.isArray(src.customers)) {
+        const cids = new Set(db.customers.map(c => c.id));
+        src.customers.forEach(c => { if (c && c.id && !cids.has(c.id)) { db.customers.push(c); cids.add(c.id); } });
+      }
+      if (src.counters) db.counters = Object.assign({}, src.counters, db.counters);
+      audit("data.import", "Merged backup: " + added + " jobs added");
+      save();
+      return { ok: true, count: added };
+    }
+    const fresh = deepMerge(blankDB(), src);
+    fresh.settings = deepMerge(blankDB().settings, src.settings || {});
+    db = fresh;
+    audit("data.import", "Restored backup: " + db.jobs.length + " jobs");
+    save();
+    return { ok: true, count: db.jobs.length };
+  }
+
+  function reset() {
+    db = blankDB();
+    save();
+  }
+
+  /* ---------- telegram ---------- */
+  function tgConfigured() {
+    const tg = db.settings.telegram || {};
+    return !!(tg.token && tg.chatId);
+  }
+
+  async function tgCall(method, payload, isForm) {
+    const tg = db.settings.telegram || {};
+    if (!tg.token) throw new Error("no-token");
+    const url = "https://api.telegram.org/bot" + tg.token + "/" + method;
+    const res = await fetch(url, isForm
+      ? { method: "POST", body: payload }
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.ok === false) throw new Error((json && json.description) || ("HTTP " + res.status));
+    return json;
+  }
+
+  /* Per current Bot API docs: link_preview_options.is_disabled replaces the old
+     disable_web_page_preview parameter; sendDocument uploads use multipart/form-data. */
+  async function tgSendMessage(text) {
+    const tg = db.settings.telegram || {};
+    return tgCall("sendMessage", {
+      chat_id: tg.chatId,
+      text: text,
+      link_preview_options: { is_disabled: true }
+    });
+  }
+
+  async function tgSendBackup() {
+    const tg = db.settings.telegram || {};
+    const json = backupJSON();
+    const blob = new Blob([json], { type: "application/json" });
+    const fd = new FormData();
+    fd.append("chat_id", tg.chatId);
+    fd.append("caption", "BTech Fix backup — " + new Date().toLocaleString() + " — " + db.jobs.length + " jobs");
+    fd.append("document", blob, backupFilename());
+    return tgCall("sendDocument", fd, true);
+  }
+
+  /* ---------- audit ---------- */
+  function auditLog(limit) {
+    return db.audit.slice(0, limit || 200);
+  }
+
+  function storageSizeKB() {
+    try { return Math.round((localStorage.getItem(STORE_KEY) || "").length / 1024); }
+    catch (e) { return 0; }
+  }
+
+  return {
+    init, save, data, settings, audit,
+    nextJobId, nextInvoiceNo, peekJobId,
+    jobs, job, addJob, updateJob, deleteJob,
+    customers, customer, addCustomer, updateCustomer, deleteCustomer,
+    findCustomerMatch, upsertCustomerForJob, customerJobs, customerStats,
+    totals, kpis, isFinal, isReady,
+    setStatus, warrantyInfo, addDays,
+    spawnClaim, claimsFor,
+    matches, findParentCandidates,
+    exportObject, backupJSON, backupFilename, importObject, reset,
+    tgConfigured, tgSendMessage, tgSendBackup,
+    auditLog, storageSizeKB
+  };
+})();
+
+/* ---------- photo storage (IndexedDB, with graceful fallback) ---------- */
+const PhotoStore = (() => {
+  const DB_NAME = "btechfix-photos";
+  const STORE = "photos";
+  let dbp = null;
+  let failed = false;
+
+  function open() {
+    return new Promise((resolve, reject) => {
+      if (dbp) return resolve(dbp);
+      if (failed || !window.indexedDB) return reject(new Error("no-idb"));
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: "jobId" });
+      };
+      req.onsuccess = () => { dbp = req.result; resolve(dbp); };
+      req.onerror = () => { failed = true; reject(req.error); };
+    });
+  }
+
+  function tx(mode, fn) {
+    return open().then(d => new Promise((resolve, reject) => {
+      const t = d.transaction(STORE, mode);
+      const store = t.objectStore(STORE);
+      const req = fn(store);
+      t.oncomplete = () => resolve(req && req.result);
+      t.onerror = () => reject(t.error);
+      t.onabort = () => reject(t.error);
+    }));
+  }
+
+  function get(jobId) {
+    return tx("readonly", s => s.get(jobId)).then(r => (r && r.items) || []).catch(() => []);
+  }
+
+  function put(jobId, items) {
+    return tx("readwrite", s => s.put({ jobId: jobId, items: items })).catch(() => null);
+  }
+
+  return { get, put };
+})();

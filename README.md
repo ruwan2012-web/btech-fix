@@ -1,0 +1,125 @@
+# BTech Fix — Workshop Management System
+
+**Laptop Chip-Level Repair Workshop Management System** · Dehiwala, Sri Lanka
+100% free · no server · no monthly cost · works on phone & laptop browsers (PWA).
+
+> සියලු දත්ත ගබඩා වන්නේ **ඔබේ උපාංගයේ browser එකේ (localStorage + IndexedDB)** ය. අන්තර්ජාලය නැතිවත් වැඩ කරයි. දත්ත සුරැකීමට සහ උපාංග මාරු කිරීමට **JSON උපස්ථය** (Settings → Download JSON backup) භාවිත කරන්න.
+
+---
+
+## 1. ෆයිල් ව්‍යුහය
+
+```text
+btech app/
+├─ index.html               ← app එකේ ඇතුල් වීම (double-click කළත් වැඩ කරයි)
+├─ manifest.webmanifest     ← PWA (Add to Home Screen)
+├─ sw.js                    ← offline app-shell cache (hosting එකේදී)
+├─ assets/icon.svg          ← app icon
+├─ css/app.css              ← styles + print (A5) layouts
+├─ js/
+│  ├─ i18n.js               ← සිංහල / English පද සහ WhatsApp පෙරනිමි ටෙම්ප්ලේට්
+│  ├─ store.js              ← දත්ත ආකෘතිය, Job ID, invoices, warranty, customers, backup, Telegram
+│  ├─ ui.js                 ← money/date formatting, phone normalization, WhatsApp, print helpers
+│  ├─ lookup.js             ← Brand 30 · පොදු දෝෂ 30 · Board→Model දැනුම් පදනම · vendor URL · OCR cross-check
+│  ├─ ocr.js                ← Tesseract.js wrapper + BarcodeDetector + sticker text parser
+│  ├─ views.js              ← පිටු 7 + printable Job Card / Invoice / Receipt
+│  └─ app.js                ← router + සියලු button actions (OCR, lookup, customers)
+├─ vendor/tesseract/        ← Tesseract.js v5 + eng.traineddata (offline OCR engine, ~9 MB)
+└─ tests/                   ← browser E2E suite (runE2E), local test server, web-facts.json
+```
+
+> **වැදගත්:** OCR (ඡායාරූපයෙන් Serial කියවීම) සහ කැමරාව සඳහා app එක `http://` හෝ `https://` හරහා විවෘත විය යුතුය (උදා: Cloudflare Pages / GitHub Pages — නොමිලේ). `index.html` එක double-click කර `file://` වලින් විවෘත කළ විට **අනෙක් සියලු දේ වැඩ කරයි**; OCR ස්කෑන් කිරීම පමණක් අක්‍රීය වී පැහැදිලි පණිවිඩයක් පෙන්වයි. එවිට Serial එක අතින් ලියා 🔎 lookup බොත්තම භාවිත කරන්න.
+
+## 2. Modules (Modules 1–7)
+
+| # | Module | විස්තර |
+|---|--------|--------|
+| 1 | **පුවරුව (Dashboard)** | KPI: Total, In Progress, Ready, Delivered, Warranty, Revenue. Search (Job ID / නම / phone / model / S/N / invoice), type + status filters. Quick actions: Open, WA, +W (delivered job → warranty claim). |
+| 2 | **භාරගැනීම (Intake)** | Auto Job ID (`JOB-YYYY-NNN`), **සුරැකි පාරිභෝගිකයෙක් තේරීම (auto-fill)**, device, **Brand 30ක් (datalist)**, **📷 Serial/Service Tag ස්කෑන් (කැමරාව / පින්තූරය)**, **🔎 Serial එකෙන් brand/model lookup + ඡායාරූප පෙළ සමඟ cross-check**, **පොදු දෝෂ 30ක ලැයිස්තුව**, accessories checklist, fault, condition, check fee, advance, **per-job warranty days**. Save or Save + Print Job Card. |
+| 3 | **තත්ත්වය (Status)** | Normal pipeline: Received → Diagnosing → Waiting Approval → Waiting Parts → Repairing → QC Testing → Ready for Collection → Delivered / Returned No Fix. Internal tech notes, customer-visible note, parts/IC log with **Billable vs COGS-only**, payments, status history. Job page header has 📷 scan + 🔎 lookup for the saved device. |
+| 4 | **වොරන්ටි (Warranty)** | Parent job search by Job ID / S/N / invoice → linked claim `JOB-2026-001-W1`. Badge: `Valid · X days left` / `Expired`. Coverage: **Covered (same fault)** → total Rs. 0.00, receipt `WARRANTY CLAIM SETTLED`, COGS still logged; **Paid (new damage)** → normal invoice. Policy: keep original expiry OR reset from settlement date. |
+| 5 | **බිල්පත (Invoice)** | Labor + billable parts + check fee − discount − advance − payments. Print Invoice / Payment Receipt / Warranty Credit Receipt (A5). |
+| 6 | **පණිවිඩ (WhatsApp Hub)** | Editable templates (සිංහල / English) with `{job_id} {customer} {device} {status} {amount} {warranty_expiry} {note} {fault} {shop} {phone} {hours} {address}`. `077…` → `+94 77…` normalization, 1-click `wa.me` links, sent history log. |
+| 7 | **👥 ගැනුම්කරුවන් (Customers)** | සුරැකි පාරිභෝගික database. මුලින්ම ෂොප් 7ක් සමඟ පිරී ඇත: Eworld (Wellawatta), Canocom (Rathmalana), Vision Technology (Battaramulla), Lanka Laptop House (Dehiwala), Modern Computer (Wattala), EPG Technology (Dehiwala), Laptop City (Unity Plaza). නම / දුරකථනය (local `011…` හෝ `+94…`) / ප්‍රදේශය / ID එකෙන් සෝයා, shop/individual filter, එකතු කිරීම / සංස්කරණය / මැකීම, **නව Job**, job ගණන + ගෙවූ මුදල + ණය. අලුත් පුද්ගලයෙක් Job එකකින් එන විට ස්වයංක්‍රීයව save වේ. |
+
+**සැකසුම් (Settings):** business details (නම, tagline, ලිපිනය, දුරකථනය, email, **විවෘත වේලාවන් සිංහල/English**) for printouts, defaults, language, JSON backup/restore (replace or merge; customers සමඟ), optional Telegram bot (token + chat ID + alerts + auto daily backup), optional **vendor lookup proxy URL**, erase-all.
+
+### 🏢 ව්‍යාපාරයේ තොරතුරු (අන්තර්ජාලයෙන් තහවුරු කළ)
+2026-12-21 දින Google Maps / Google Business listing එකෙන් ලබාගත් තොරතුරු පද්ධතියේ පෙරනිමි අගයන් ලෙස ඇතුළත් කර ඇත. Settings → ව්‍යාපාරයේ විස්තර වලින් ඕනෑම වේලාවක වෙනස් කරන්න පුළුවන් (මූලාශ්‍රය: `tests/web-facts.json` → `businessProfile`):
+- **දුරකථන / WhatsApp:** `+94 76 772 5492`
+- **ලිපිනය:** Dehiwala, Colombo 10350, Sri Lanka (listing එකේ "Btechfix, Colombo 10350")
+- **විවෘත වේලාවන්:** සඳුදා–සිකුරාදා 9:30 පෙ.ව. – 5:30 ප.ව. · සෙන–ඉරි නිවාඩු · English: Mon–Fri 9:30 AM – 5:30 PM · Sat–Sun closed
+- **වර්ගය:** Computer repair service · Google rating 4.4 (14 reviews) — rating එක බිල්පත්වල යෙදෙන්නේ නැහැ.
+- Listing එකේ සඳහන් `btechfix.com` වෙබ් අඩවිය 2026-12-21 වන විට resolve වූයේ නැහැ (DNS ENOTFOUND), ඒ නිසා live link එකක් ලෙස එකතු කර නැහැ.
+- පැරණි local database එකක phone/ලිපිනය හිස් හෝ පැරණි පෙරනිමි අගයන් ("Dehiwala, Sri Lanka") නම් පමණක් එක්වරක් (`settings.businessInfoSeeded`) ස්වයංක්‍රීයව update වේ; ඔබ වෙනස් කර ඇති අගයන් ආරක්ෂා වේ.
+- මේවා Job Card / Invoice / Receipt header එකේ මුද්‍රණය වේ. WhatsApp ටෙම්ප්ලේට් වල `{address}` සහ `{hours}` ලෙස භාවිත කරන්න පුළුවන් — පෙරනිමි `ready` ටෙම්ප්ලේට් එකේ විවෘත වේලාවන් ඉබේම යෙදේ.
+
+### 📷 OCR Serial Scan + 🔎 Vendor Lookup (නව)
+- **කැමරාවෙන් / පින්තූරයෙන් / Screenshot එකකින්** ලැප්ටොප් ස්ටිකරයේ හෝ BIOS තිරයේ Serial / Service Tag එක කියවා Serial කොටුවට දමයි (Tesseract.js v5 — app එකේම `vendor/tesseract/` තුළ, offline).
+- හමු වූ අංක කිහිපයක් නම් chips වලින් තෝරාගන්න පුළුවන් (barcode/QR තිබේ නම් native `BarcodeDetector` එකෙන්ද කියවේ).
+- **Brand list 30:** Dell, HP, Lenovo, Apple, Acer, ASUS, Samsung, Toshiba, Sony, MSI, Microsoft Surface, Fujitsu, LG, Huawei, Xiaomi, Razer, Google, Alienware, Compaq, Gateway, VAIO, Dynabook, Panasonic, Gigabyte, Honor, Redmi, Chuwi, Jumper, Infinix, Tecno.
+- **පොදු දෝෂ 30** (සිංහල/English): තෝරන විට Fault කොටුවට එකතු වේ (තවත් දෝෂ කීපයක් එකින් එක තෝරන්න පුළුවන්).
+- **Cross-check:** ඡායාරූපයේ පෙළ (brand / model / board අංකය) + Serial ආකෘතිය (Dell 7-char, HP `5CD/5CG/CND…`, Lenovo `PF/MP…`, Apple `C02…`) + Board දැනුම් පදනම සසඳා brand, model, device type ස්වයංක්‍රීයව පුරවයි. ගැලපේ නම් “Photo details match ✓”, නොගැලපේ නම් රතු අවවාදයක් + vendor page link එකක් පෙන්වයි.
+- **Board දැනුම් පදනම (offline, public repair sources වලින් තහවුරු කළ):** `LA-K491P/GDF40` → Dell Latitude 5420 · `LA-L246P / LA-L241P` → Dell Inspiron 15 3511/3510 · `DAG74AMB8D0/G74A` → HP 15-cc050wm · `DAG7BFMB8D0/G7BF` → HP 15-cw0001ur · `LA-G07EP/G073P/G07CP/G07BP` → HP 15-da0xxx / HP 250 G7 · `DA0P5AMB6D0` → HP 15-da · `NM-D461` → Lenovo IdeaPad 3 15ITL05 · `NM-B501` → Lenovo ThinkPad T480 · `LA-K091P/K093P` → Acer Aspire 5 A515-56 · `820-01521` → MacBook Air 13" 2019 A1932 · `820-3437` → MacBook Air 13" A1466 (2013–14) · `820-00165` → MacBook Air 13" A1466 (2015–17). (තවත් board දැනුම් `js/lookup.js` හි `BOARD_KB` එකට එකතු කරන්න පුළුවන්.)
+- **Vendor sites (Dell, HP, Lenovo, Apple, Acer, ASUS…):** browser එකේ **CORS නීතිය** නිසා වෙනත් vendor site එකක් කෙලින්ම කියවා ගන්න බැහැ. ඒ නිසා (a) lookup box එකේ **Vendor support page ↗** link එකෙන් නිල පිටුව නව tab එකක open වේ; (b) කැමති නම් Settings → *Vendor lookup proxy URL* එකට ඔබේම Cloudflare Worker එකක් (`https://your-worker.workers.dev/?url={url}`) දමා real online lookup සක්‍රීය කරන්න පුළුවන් (optional, නොමිලේ plan එකේ දිනකට 100,000 requests දක්වා). Proxy එකක් නැතිවත් ඉහත offline දැනුම් පදනම + ඡායාරූප පෙළ + Serial ආකෘතිය සමඟ සියලු දේ වැඩ කරයි.
+
+## 3. ඉක්මන් ආරම්භය
+
+1. `index.html` එක browser එකෙන් open කරන්න හෝ Cloudflare Pages / GitHub Pages වලට upload කර `https://…` link එකෙන් open කරන්න (කැමරාව + OCR සඳහා `https://` හෝ `localhost` අවශ්‍යයි).
+2. **භාරගැනීම** → පළමු Job එක ඇතුළත් කරන්න → Job Card එක print කරන්න.
+3. **සැකසුම්** → ව්‍යාපාරයේ නම, දුරකථන අංකය (`+94 76 772 5492`), ලිපිනය, විවෘත වේලාවන් දැනටමත් පිරී ඇත — අවශ්‍ය නම් වෙනස් කර Save කරන්න (බිල්පත්වල මුද්‍රණය වේ).
+4. සෑම දිනකම වැසීමට පෙර **⤓ (top bar)** හෝ Settings → *Download JSON backup* → ලැබෙන `btech_fix_backup_YYYY-MM-DD_HHMM.json` එක Telegram (Saved Messages / Private Channel) වෙත යවන්න.
+
+### Cloudflare Pages (නොමිලේ HTTPS link)
+1. [dash.cloudflare.com](https://dash.cloudflare.com) → **Workers & Pages** → **Create** → **Pages** → **Upload assets**.
+2. Project name: `btech-fix` → මෙම ෆෝල්ඩරයේ ෆයිල් සියල්ල (index.html, css/, js/, assets/, vendor/, manifest.webmanifest, sw.js) drag & drop → **Deploy**. (`vendor/` ෆෝල්ඩරය අනිවාර්යයි — OCR engine එක එහි ඇත. `tests/` අවශ්‍ය නැහැ.)
+3. ලැබෙන `https://btech-fix.pages.dev` link එක Phone එකේ Chrome/Safari වලින් open කර **Add to Home Screen** කරන්න.
+
+> **GitHub Pages:** repo එකකට ඔක්කොම upload කර Settings → Pages → Branch: `main` / root සේව් කරන්න. (`https://<user>.github.io/<repo>/`) — සියලු paths relative නිසා sub-path එකේත් වැඩ කරයි.
+
+### උපාංග දෙකක් අතර මාරු වීම (Phone ↔ Laptop)
+Browser data එක උපාංගයෙන් උපාංගයට ස්වයංක්‍රීයව යන්නේ නැහැ. එබැවින්:
+1. පැරණි උපාංගයේ Settings → **Download JSON backup**.
+2. අලුත් උපාංගයේ app open කර Settings → **Import JSON backup** → තෝරන්න.
+3. **Replace everything** = සම්පූර්ණ ප්‍රතිස්ථාපනය · **Add jobs (keep existing)** = දැනට ඇති ඒවා තබා අලුත් Job එකතු කිරීම.
+
+## 4. Telegram (අමතර — පසුව සකසන්න පුළුවන්)
+
+1. Telegram → `@BotFather` → `/newbot` → **BOT_TOKEN** ගන්න.
+2. Private Channel එකක් හදා bot එක Admin කරන්න → channel link එකෙන් හෝ `@userinfobot` මගින් **CHAT_ID** (`-100…`) ගන්න.
+3. App → Settings → **Telegram backup & alerts** → token + chat ID දමා Save → **Test connection**.
+4. *Send status changes to Telegram* = status update වන විට alert · *Daily automatic backup* = browser open තිබියදී දිනකට වරක් JSON එක channel එකට යවයි.
+
+⚠️ Token එක browser එකේ localStorage හි ගබඩා වේ — පොදු/බෙදාගත් උපාංගවල නොදමන්න. `BOT_TOKEN` කිසිසේත් public code එකක ලියන්න එපා. වඩාත් ආරක්ෂිතව token සඟවන්න අවශ්‍ය නම් **Cloudflare Worker** proxy එකක් පසුව එකතු කරන්න පුළුවන්.
+
+## 5. දත්ත සහ Backup නීති
+
+- **දෛනික උපස්ථය:** සෑම දිනකම වැසීමට පෙර JSON export එකක් ගන්න (තත්පර 10ක වැඩක්).
+- **ආරක්ෂිත තැන්:** Telegram Private Channel (හෝ Saved Messages) + උපාංගයේ Downloads ෆෝල්ඩරය.
+- **Browser data clear කිරීමෙන් දත්ත මැකේ** — “Clear site data / browsing data” නොකරන්න; අවශ්‍ය නම් පළමුව backup එකක් ගන්න.
+- **Photos** (motherboard / condition) උපාංගයේම **IndexedDB** හි සුරැකේ. ඒවා JSON backup එකට ඇතුළත් නොවේ — වැදගත් photos Telegram/TeleDrive වෙතත් upload කරන්න.
+- **Warranty logic:** භාරදෙන විට (`Delivered` හෝ `Closed (Warranty)`) `delivered_date + warranty_days` අනුව expiry ගණනය වේ. Claim එකකදී *keep* = මුල් expiry එකම, *reset* = අවසන් කළ දිනයේ සිට නැවත ගණන් කිරීම.
+- **Revenue** = භාරදුන් Jobs වලට ලැබුණු මුදල් (advance + payments) පමණි. Covered warranty claims ආදායමට එකතු නොවේ; ඒවායේ කොටස් පිරිවැය (COGS) වාර්තා වේ.
+
+## 6. Print
+
+- **Job Card Claim Slip** — Intake save + print හෝ Job page → `🖨 Job Card`.
+- **Invoice / Payment Receipt / Warranty Credit Receipt** — Job page → Invoice card හෝ Invoices page.
+- A5 page size, black & white friendly. Browser print dialog එකෙන් “Save as PDF” තෝරා PDF එකක් ලෙස සුරැකිය හැක.
+- Hosting එකේදී print කිරීමට header/footer (“Headers and footers”) ඉවත් කරන්න නම් print dialog → More settings → Headers and footers off.
+
+## 7. Hosting එකකට අලුත් version එකක් දැමීම
+
+`sw.js` තුළ `const CACHE = "btechfix-v5";` → `v6` ලෙස වැඩි කර, commit කරන්න. නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක.
+
+---
+
+### Technical notes
+- No framework, no build step; no third-party network requests at runtime (everything is bundled, including the OCR engine under `vendor/tesseract/`). Only optional Telegram API and the optional user-configured lookup proxy are ever contacted.
+- Data key: `localStorage["btechfix.db.v1"]`; photos: IndexedDB `btechfix-photos`.
+- Job IDs: `<PREFIX>-<YEAR>-<NNN>`; Warranty claims: `<PARENT>-W<n>`; Invoices: `INV-<YEAR>-<NNN>`; Customers: `CUS-<NNN>`.
+- Customers: 7 seed shops are inserted once (`settings.customersSeeded`); every intake automatically creates/links the customer (`job.customerId`). Deleting a customer never deletes their jobs (the job keeps its own customer snapshot).
+- Board knowledge base lives in `js/lookup.js` (`BOARD_KB`, `BRANDS`, `FAULTS`). Add new board numbers there as you meet them.
+- Tests: `node tests/serve.mjs 8787` → open `http://127.0.0.1:8787/index.html`, then in DevTools console: fetch `tests/e2e.js`, eval it and `await window.runE2E()` (212 checks incl. real OCR on a generated sticker image and a mocked vendor proxy).
+- Business profile: defaults (phone `+94 76 772 5492`, Dehiwala address, opening hours si/en) come from the public Google Maps listing recorded in `tests/web-facts.json`; `Store.init()` migrates untouched old placeholders once (`settings.businessInfoSeeded`). Theme colour is blue (`--brand:#1d4ed8`, `--brand-dark:#1e40af`, `theme_color:#1d4ed8`).
+- Audit log: every create / status / payment / invoice / warranty / import action is appended to `audit[]` and included in every backup.

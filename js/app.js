@@ -1,0 +1,959 @@
+/* app.js — router, events, actions */
+(function () {
+  "use strict";
+
+  const $ = id => document.getElementById(id);
+  const app = $("app");
+
+  const NAV = [
+    { route: "dashboard", key: "nav.dashboard", icon: "▦" },
+    { route: "intake", key: "nav.intake", icon: "＋" },
+    { route: "customers", key: "nav.customers", icon: "👥" },
+    { route: "warranty", key: "nav.warranty", icon: "🛡" },
+    { route: "invoices", key: "nav.invoices", icon: "🧾" },
+    { route: "messages", key: "nav.messages", icon: "💬" },
+    { route: "settings", key: "nav.settings", icon: "⚙" }
+  ];
+
+  const TEMPLATE_TYPES = ["intake", "status", "ready", "invoice", "warranty", "delivered"];
+
+  function num(id) {
+    const el = $(id);
+    const v = el ? parseFloat(el.value) : 0;
+    return isNaN(v) ? 0 : v;
+  }
+  function str(id) {
+    const el = $(id);
+    return el ? String(el.value || "").trim() : "";
+  }
+
+  /* ================= ROUTER ================= */
+  function currentRoute() {
+    const raw = location.hash.replace(/^#\/?/, "");
+    const parts = raw.split("/");
+    return { name: parts[0] || "dashboard", param: decodeURIComponent(parts[1] || "") };
+  }
+
+  function navigate(hash) {
+    if (location.hash === hash) render();
+    else location.hash = hash;
+  }
+
+  function renderNav(active) {
+    const nav = $("nav");
+    nav.innerHTML = NAV.map(n =>
+      '<a class="tab' + (n.route === active ? " active" : "") + '" href="#/' + n.route + '">' +
+      '<span>' + n.icon + '</span>' + UI.esc(t(n.key)) + '</a>').join("");
+  }
+
+  function applyBrand() {
+    const s = Store.settings();
+    $("brandName").textContent = s.shopName || "BTech Fix";
+    $("brandSub").textContent = s.tagline || "";
+    document.title = (s.shopName || "BTech Fix") + " — Workshop";
+    document.documentElement.lang = LANG;
+  }
+
+  function render() {
+    const r = currentRoute();
+    applyBrand();
+    document.body.classList.remove("is-job");
+    if (r.name === "job") {
+      renderNav("");
+      app.innerHTML = Views.jobDetail(r.param);
+      loadPhotos(r.param);
+    } else if (r.name === "intake") {
+      renderNav("intake");
+      autoFilled = { brand: "", model: "", type: "" };
+      lastOcr = { target: "", jobId: "", text: "", result: null };
+      app.innerHTML = Views.intake(r.param);
+    } else if (r.name === "customers") {
+      renderNav("customers");
+      app.innerHTML = Views.customers();
+    } else if (r.name === "warranty") {
+      renderNav("warranty");
+      app.innerHTML = Views.warranty();
+    } else if (r.name === "invoices") {
+      renderNav("invoices");
+      app.innerHTML = Views.invoices();
+    } else if (r.name === "messages") {
+      renderNav("messages");
+      app.innerHTML = Views.messages();
+      loadTemplateEditor();
+    } else if (r.name === "settings") {
+      renderNav("settings");
+      app.innerHTML = Views.settings();
+    } else {
+      renderNav("dashboard");
+      app.innerHTML = Views.dashboard();
+      refreshJobList();
+    }
+    window.scrollTo(0, 0);
+  }
+
+  /* ================= DASHBOARD LIST ================= */
+  function refreshJobList() {
+    const el = $("jobList");
+    if (!el) return;
+    const list = Views.filteredJobs();
+    el.innerHTML = Views.jobListHTML(list);
+  }
+
+  /* ================= PHOTOS ================= */
+  function compressImage(file, maxSide, quality) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("read"));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error("img"));
+        img.onload = () => {
+          let w = img.width, h = img.height;
+          const scale = Math.min(1, maxSide / Math.max(w, h));
+          w = Math.round(w * scale); h = Math.round(h * scale);
+          const c = document.createElement("canvas");
+          c.width = w; c.height = h;
+          const ctx = c.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(c.toDataURL("image/jpeg", quality));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function loadPhotos(jobId) {
+    const el = $("photoGrid");
+    if (!el) return;
+    const items = await PhotoStore.get(jobId);
+    if (!items.length) {
+      el.innerHTML = '<div class="tiny muted">' + UI.esc(t("c.none")) + '</div>';
+      return;
+    }
+    el.innerHTML = items.map(p =>
+      '<figure><img src="' + p.dataUrl + '" alt="">' +
+      '<button type="button" data-action="photo-del" data-id="' + UI.esc(jobId) + '" data-photo="' + UI.esc(p.id) + '">✕</button></figure>').join("");
+  }
+
+  function pickPhoto(jobId) {
+    const inp = document.createElement("input");
+    inp.type = "file";
+    inp.accept = "image/*";
+    inp.multiple = true;
+    inp.onchange = async () => {
+      const files = Array.from(inp.files || []);
+      if (!files.length) return;
+      try {
+        const items = await PhotoStore.get(jobId);
+        for (const f of files) {
+          const dataUrl = await compressImage(f, 1200, 0.72);
+          items.push({ id: Date.now() + "-" + Math.random().toString(36).slice(2, 7), dataUrl: dataUrl, at: new Date().toISOString() });
+        }
+        await PhotoStore.put(jobId, items);
+        UI.toast(t("toast.photoAdded"), "ok");
+        loadPhotos(jobId);
+      } catch (e) {
+        UI.toast(t("toast.photoFail"), "err");
+      }
+    };
+    inp.click();
+  }
+
+  async function deletePhoto(jobId, photoId) {
+    const items = await PhotoStore.get(jobId);
+    await PhotoStore.put(jobId, items.filter(p => p.id !== photoId));
+    loadPhotos(jobId);
+  }
+
+  /* ================= OCR + SERIAL / VENDOR LOOKUP ================= */
+  let lastOcr = { target: "", jobId: "", text: "", result: null };
+  let autoFilled = { brand: "", model: "", type: "" };
+
+  function fileToImage(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => { resolve({ img: img, url: url }); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("image")); };
+      img.src = url;
+    });
+  }
+
+  function lookupBoxHTML(info) {
+    if (!info || (!info.brand && !info.model && !info.board && !info.serialPattern)) {
+      return '<div class="small muted">' + UI.esc(t("lookup.unknown")) + '</div>';
+    }
+    const bm = [info.brand, info.model].filter(Boolean).join(" ") || "—";
+    let html = '<div class="small"><strong>' + UI.esc(t("lookup.brandModel")) + ':</strong> ' + UI.esc(bm) +
+      (info.type ? ' · ' + UI.esc(info.type) : '') + '</div>';
+    if (info.board) html += '<div class="small"><strong>' + UI.esc(t("lookup.board")) + ':</strong> <span class="mono">' + UI.esc(info.board) + '</span></div>';
+    if (info.sources && info.sources.length) html += '<div class="tiny muted">' + UI.esc(t("lookup.source")) + ': ' +
+      UI.esc(info.sources.map(s => t("lookup.sources." + s)).join(" + ")) + '</div>';
+    if (info.match === "verified") {
+      html += '<div class="small" style="color:#15803d;font-weight:700;margin-top:4px">' + UI.esc(t("lookup.verified")) + '</div>';
+    } else if (info.match === "mismatch" && info.mismatch) {
+      html += '<div class="small" style="color:var(--danger);font-weight:700;margin-top:4px">' +
+        UI.esc(t("lookup.mismatch", { ocr: info.mismatch.ocr, lookup: info.mismatch.lookup })) + '</div>';
+    }
+    if (info.vendorUrl) {
+      html += '<div class="small" style="margin-top:6px"><a href="' + UI.attr(info.vendorUrl) +
+        '" target="_blank" rel="noopener">' + UI.esc(t("lookup.vendorPage")) + ' ↗</a></div>';
+    }
+    return html;
+  }
+
+  async function analyzeSerial(serial, ocrText) {
+    let info = Lookup.analyze(serial, ocrText);
+    const brandForProxy = info.brand || info.serialBrand || "";
+    const online = await Lookup.onlineLookup(serial, brandForProxy);
+    if (online) info = Lookup.analyze(serial, ocrText, online);
+    return info;
+  }
+
+  function fillAuto(inputId, value, key) {
+    if (!value) return;
+    const el = $(inputId);
+    if (!el) return;
+    const cur = String(el.value || "").trim();
+    if (!cur || cur === autoFilled[key]) {
+      el.value = value;
+      autoFilled[key] = value;
+    }
+  }
+
+  function iconBtnLabel(key) { return t(key); }
+
+  /* Apply a lookup result to the intake form or to a job's device record. */
+  async function applyLookup(info, target, jobId, serial, opts) {
+    const o = opts || {};
+    if (!info) return;
+    if (target === "job-serial" && jobId) {
+      const j = Store.job(jobId);
+      if (!j) return;
+      const dv = Object.assign({}, j.device || {});
+      if (serial) dv.serial = serial;
+      if (info.brand) dv.brand = info.brand;
+      if (info.model) dv.model = info.model;
+      if (info.type) dv.type = info.type;
+      Store.updateJob(jobId, { device: dv });
+      Store.audit("job.lookup", "Serial/lookup updated " + jobId + ": " + [dv.brand, dv.model, dv.serial].filter(Boolean).join(" / "), jobId);
+      Store.save();
+      if (o.toast !== false) UI.toast(t("lookup.filled", { brand: info.brand || "", model: info.model || "" }).trim(), "ok");
+      if (o.rerender !== false) render();
+      return;
+    }
+    if (serial && $("iSerial") && (o.serialFromScan || String(target || "").indexOf("iSerial") === 0)) {
+      $("iSerial").value = serial;
+    }
+    if (info.brand) fillAuto("iBrand", info.brand, "brand");
+    if (info.model) fillAuto("iModel", info.model, "model");
+    if (info.type) {
+      const sel = $("iDevType");
+      if (sel && Array.from(sel.options).some(op => op.value === info.type)) {
+        if (!sel.dataset.auto || sel.dataset.auto === "1" || sel.value === autoFilled.type) {
+          sel.value = info.type;
+          sel.dataset.auto = "1";
+          autoFilled.type = info.type;
+        }
+      }
+    }
+    const box = $("lookupBox");
+    if (box) {
+      box.style.display = "block";
+      box.innerHTML = lookupBoxHTML(info);
+    }
+  }
+
+  async function applySerial(serial, target, jobId, ocrText, opts) {
+    const o = opts || {};
+    const info = await analyzeSerial(serial, ocrText || "");
+    if (target === "job-serial") {
+      await applyLookup(info, target, jobId, serial, o);
+      return info;
+    }
+    if (serial && $("iSerial")) $("iSerial").value = serial;
+    await applyLookup(info, target, jobId, "", Object.assign({}, o, { serialFromScan: false }));
+    return info;
+  }
+
+  function renderOcrCandidates(cands, target, jobId) {
+    const el = $("ocrCands");
+    if (!el) return;
+    if (!cands || !cands.length) { el.innerHTML = ""; return; }
+    el.innerHTML = '<div class="small" style="font-weight:700;margin-bottom:6px">' + UI.esc(t("ocr.candidates")) + '</div>' +
+      '<div class="row">' + cands.slice(0, 8).map((c, i) =>
+        '<button type="button" class="btn btn-sm' + (i === 0 ? ' btn-primary' : '') + '" data-action="ocr-pick" data-value="' +
+        UI.attr(c) + '" data-target="' + UI.attr(target) + '" data-id="' + UI.attr(jobId || "") + '">' + UI.esc(c) + '</button>').join("") + '</div>';
+  }
+
+  function ocrModalHTML() {
+    return UI.modalHead(t("ocr.title")) +
+      '<div class="modal-body">' +
+      '<div class="small muted" style="margin-bottom:10px">' + UI.esc(t("ocr.sub")) + '</div>' +
+      '<div class="row">' +
+      '<button class="btn btn-primary" type="button" data-action="ocr-camera">' + UI.esc(t("ocr.camera")) + '</button>' +
+      '<button class="btn" type="button" data-action="ocr-photo">' + UI.esc(t("ocr.photo")) + '</button>' +
+      '</div>' +
+      '<input type="file" id="ocrCamInput" accept="image/*" capture="environment" hidden>' +
+      '<input type="file" id="ocrFileInput" accept="image/*" hidden>' +
+      '<div id="ocrStatus" class="small muted" style="margin-top:12px">' + UI.esc(t("ocr.tip")) + '</div>' +
+      '<div id="ocrPreview" style="margin-top:10px"></div>' +
+      '<div id="ocrCands" style="margin-top:10px"></div>' +
+      '</div>' +
+      '<div class="modal-foot"><button class="btn" type="button" data-action="modal-close">' + UI.esc(t("c.close")) + '</button></div>';
+  }
+
+  function openOcr(target, jobId) {
+    if (typeof OCR === "undefined" || !OCR.isAvailable()) { UI.toast(t("ocr.err"), "err"); return; }
+    UI.openModal(ocrModalHTML());
+    const cam = $("ocrCamInput"), file = $("ocrFileInput");
+    if (cam) cam.addEventListener("change", function () { if (cam.files && cam.files[0]) runOcrFile(cam.files[0], target, jobId); });
+    if (file) file.addEventListener("change", function () { if (file.files && file.files[0]) runOcrFile(file.files[0], target, jobId); });
+  }
+
+  async function runOcrFile(file, target, jobId) {
+    const statusEl = $("ocrStatus"), prevEl = $("ocrPreview"), candEl = $("ocrCands");
+    if (!statusEl || !/^image\//.test(file.type || "")) { if (statusEl) statusEl.textContent = t("ocr.err"); return; }
+    statusEl.textContent = t("ocr.reading");
+    if (candEl) candEl.innerHTML = "";
+    let objectUrl = "";
+    try {
+      const loaded = await fileToImage(file);
+      objectUrl = loaded.url;
+      const canvas = OCR.toCanvas(loaded.img);
+      if (prevEl) {
+        prevEl.innerHTML = '<img alt="" style="max-width:100%;max-height:170px;border-radius:8px;border:1px solid var(--line)" src="' +
+          canvas.toDataURL("image/jpeg", 0.7) + '">';
+      }
+      OCR.setProgress(function (m) {
+        const s = $("ocrStatus");
+        if (s && m && m.status) s.textContent = (m.status === "recognizing text" ? t("ocr.working") + "… " : t("ocr.init") + " ") + Math.round((m.progress || 0) * 100) + "%";
+      });
+      const res = await OCR.recognize(canvas);
+      if (prevEl && res.image) {
+        prevEl.innerHTML = '<img alt="" style="max-width:100%;max-height:170px;border-radius:8px;border:1px solid var(--line)" src="' + res.image + '">';
+      }
+      lastOcr = { target: target, jobId: jobId || "", text: res.text || "", result: null };
+      renderOcrCandidates(res.candidates, target, jobId);
+      if (res.candidates && res.candidates.length) {
+        const info = await applySerial(res.candidates[0], target, jobId, res.text, { serialFromScan: true });
+        lastOcr.result = info;
+        if (statusEl) statusEl.textContent = t("ocr.found") + (info && (info.brand || info.model) ? ": " + [info.brand, info.model].filter(Boolean).join(" ") : "");
+      } else if (res.ocrError) {
+        if (statusEl) statusEl.textContent = res.ocrError === "ocr-file-protocol" ? t("ocr.needHttp") : t("ocr.err");
+      } else {
+        if (statusEl) statusEl.textContent = t("ocr.none");
+        const info = await analyzeSerial("", res.text);
+        lastOcr.result = info;
+        applyLookup(info, target, jobId, "", {});
+      }
+    } catch (e) {
+      if (statusEl) statusEl.textContent = t("ocr.err");
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    }
+  }
+
+  async function manualLookup(target, jobId) {
+    let serial = "";
+    if (target === "job-serial" && jobId) { const j = Store.job(jobId); serial = j && j.device ? j.device.serial || "" : ""; }
+    else serial = str(target || "iSerial");
+    if (!serial) { UI.toast(t("lookup.needSerial"), "err"); return; }
+    const text = (lastOcr && lastOcr.text && (lastOcr.target === target)) ? lastOcr.text : "";
+    const info = await applySerial(serial, target, jobId, text, {});
+    if (target !== "job-serial") {
+      if (!info.brand && !info.model && !info.board && !info.serialPattern) UI.toast(t("lookup.unknown"), "err");
+      else if (info.brand || info.model) UI.toast(t("lookup.filled", { brand: info.brand || "", model: info.model || "" }).trim(), "ok");
+    }
+  }
+
+  /* ================= INTAKE ================= */
+  function intakeSave(doPrint) {
+    const name = str("iName"), phone = str("iPhone"), fault = str("iFault");
+    if (!name || !phone || !fault) { UI.toast(t("intake.needFields"), "err"); return; }
+    const accessories = {};
+    document.querySelectorAll(".acc:checked").forEach(c => { accessories[c.value] = true; });
+    const pretty = UI.prettyPhone(phone) || phone;
+    const job = Store.addJob({
+      customer: { name: name, phone: pretty, altPhone: str("iAltPhone"), address: str("iAddress") },
+      device: { brand: str("iBrand"), model: str("iModel"), serial: str("iSerial"), type: str("iDevType") || "Laptop" },
+      accessories: accessories,
+      fault: fault,
+      condition: str("iCondition"),
+      checkFee: num("iCheckFee"),
+      advance: num("iAdvance"),
+      warranty: { days: num("iWarranty"), start: "", expiry: "" }
+    });
+    UI.toast(t("intake.saved", { id: job.id }), "ok");
+    if (doPrint) setTimeout(() => Views.printJobCard(job.id), 350);
+    autoFilled = { brand: "", model: "", type: "" };
+    navigate("#/job/" + job.id);
+  }
+
+  function refreshCustList() {
+    const el = $("custList");
+    if (el) el.innerHTML = Views.custListHTML();
+  }
+
+  /* ================= JOB ACTIONS ================= */
+  async function statusSave(jobId) {
+    const j = Store.job(jobId);
+    if (!j) return;
+    const status = str("jStatus");
+    const note = str("jNote");
+    Store.setStatus(jobId, status, note);
+    UI.toast(t("job.statusUpdated"), "ok");
+    const s = Store.settings();
+    if (s.telegram && s.telegram.alerts && Store.tgConfigured()) {
+      try {
+        await Store.tgSendMessage("🔧 " + jobId + "\n" + t("c.status") + ": " + t("st." + status) + (note ? "\n" + note : ""));
+        UI.toast(t("toast.statusTg"), "ok");
+      } catch (e) { console.warn("Telegram alert failed", e); }
+    }
+    render();
+  }
+
+  function spawnModal(parentId) {
+    const j = Store.job(parentId);
+    if (!j) return;
+    if (j.status !== "Delivered") { UI.toast(t("w.needDelivered"), "err"); return; }
+    const wi = Store.warrantyInfo(j);
+    const wText = wi.state === "valid" ? (t("w.valid") + " · " + t("w.left", { n: wi.daysLeft })) : (wi.state === "expired" ? t("w.expired") : t("c.none"));
+    UI.openModal(
+      UI.modalHead(t("job.spawnClaim") + " — " + parentId) +
+      '<div class="modal-body">' +
+      '<div class="field"><label>' + UI.esc(t("job.coverage")) + '</label>' +
+      '<label class="check" style="margin-bottom:6px;align-items:flex-start"><input type="radio" name="cov" value="covered" checked> ' +
+      '<span><strong>' + UI.esc(t("job.covered")) + '</strong><br><span class="tiny muted">' + UI.esc(t("job.coveredHint")) + '</span></span></label>' +
+      '<label class="check" style="align-items:flex-start"><input type="radio" name="cov" value="paid"> ' +
+      '<span><strong>' + UI.esc(t("job.paidCoverage")) + '</strong><br><span class="tiny muted">' + UI.esc(t("job.paidCoverage")) + '</span></span></label>' +
+      '</div>' +
+      '<div class="field"><label>' + UI.esc(t("job.policy")) + '</label>' +
+      '<select id="mPolicy"><option value="keep">' + UI.esc(t("job.policyKeep")) + '</option>' +
+      '<option value="reset">' + UI.esc(t("job.policyReset")) + '</option></select>' +
+      '<div class="hint">' + UI.esc(t("c.warranty")) + ': ' + UI.esc(wText) + '</div></div>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+      '<button class="btn" type="button" data-action="modal-close">' + UI.esc(t("c.cancel")) + '</button>' +
+      '<button class="btn btn-primary" type="button" data-action="spawn-confirm" data-id="' + UI.esc(parentId) + '">' + UI.esc(t("w.spawn")) + '</button>' +
+      '</div>'
+    );
+  }
+
+  function spawnConfirm(parentId) {
+    const cov = (document.querySelector('input[name="cov"]:checked') || {}).value || "covered";
+    const policy = ($("mPolicy") || {}).value || "keep";
+    const res = Store.spawnClaim(parentId, cov, policy);
+    UI.closeModal();
+    if (!res.ok) { UI.toast(t("w.needDelivered"), "err"); return; }
+    UI.toast(t("job.claimCreated", { id: res.job.id }), "ok");
+    navigate("#/job/" + res.job.id);
+  }
+
+  /* ================= TEMPLATES & MESSAGES ================= */
+  function loadTemplateEditor() {
+    const typeSel = $("tplType"), langSel = $("tplLang"), body = $("tplBody");
+    if (!typeSel || !body) return;
+    if (langSel) langSel.value = LANG;
+    body.value = UI.getTemplate(langSel ? langSel.value : LANG, typeSel.value);
+    msgGenerate();
+  }
+
+  function msgGenerate() {
+    const jobId = ($("pvJob") || {}).value;
+    const type = ($("pvType") || {}).value || "status";
+    const out = $("pvBody");
+    if (!out) return;
+    if (!jobId) { out.value = ""; return; }
+    out.value = UI.buildMessage(jobId, type, LANG);
+  }
+
+  /* ================= SETTINGS ================= */
+  function settingsSave() {
+    const s = Store.settings();
+    s.shopName = str("sShopName") || "BTech Fix";
+    s.tagline = str("sTagline");
+    s.address = str("sAddress");
+    s.shopPhone = str("sPhone");
+    s.email = str("sEmail");
+    s.hoursSi = str("sHoursSi");
+    s.hoursEn = str("sHoursEn");
+    s.defaultWarrantyDays = num("sWarranty");
+    s.jobPrefix = (str("sPrefix") || "JOB").toUpperCase();
+    s.laborDefault = num("sLabor");
+    s.checkFeeDefault = num("sCheckFee");
+    const lang = ($("sLang") || {}).value || LANG;
+    s.lang = lang;
+    s.lookupProxy = str("sLookupProxy");
+    Store.save();
+    setLang(lang);
+    applyBrand();
+    UI.toast(t("toast.saved"), "ok");
+    render();
+  }
+
+  function tgSave() {
+    const s = Store.settings();
+    s.telegram = s.telegram || {};
+    s.telegram.token = str("sTgToken");
+    s.telegram.chatId = str("sTgChat");
+    s.telegram.alerts = !!($("sTgAlerts") && $("sTgAlerts").checked);
+    s.telegram.autoBackup = !!($("sTgAuto") && $("sTgAuto").checked);
+    Store.save();
+    UI.toast(t("set.tgSaved"), "ok");
+  }
+
+  async function tgTest() {
+    if (!Store.tgConfigured()) { UI.toast(t("toast.noTg"), "err"); return; }
+    try {
+      await Store.tgSendMessage("✅ BTech Fix — connection test successful. " + new Date().toLocaleString());
+      UI.toast(t("set.testOk"), "ok");
+    } catch (e) {
+      UI.toast(t("set.testFail") + ": " + e.message, "err");
+    }
+  }
+
+  async function tgBackup() {
+    if (!Store.tgConfigured()) { UI.toast(t("toast.noTg"), "err"); return; }
+    try {
+      await Store.tgSendBackup();
+      Store.settings().lastBackupAt = new Date().toISOString();
+      Store.save();
+      UI.toast(t("toast.backupSent"), "ok");
+      if (currentRoute().name === "settings") render();
+    } catch (e) {
+      UI.toast(t("toast.backupFail") + ": " + e.message, "err");
+    }
+  }
+
+  function settingsRefreshTelegram() {
+    const s = Store.settings();
+    if (s.telegram && s.telegram.autoBackup && Store.tgConfigured()) {
+      const today = new Date().toISOString().slice(0, 10);
+      if (s.lastAutoBackupDate !== today) {
+        s.lastAutoBackupDate = today;
+        Store.save();
+        Store.tgSendBackup().then(() => {
+          s.lastBackupAt = new Date().toISOString();
+          Store.save();
+          UI.toast(t("toast.backupSent"), "ok");
+        }).catch(e => console.warn("Auto backup failed", e));
+      }
+    }
+  }
+
+  /* ================= GLOBAL CLICK HANDLER ================= */
+  document.addEventListener("click", async function (ev) {
+    const el = ev.target.closest("[data-action]");
+    if (!el) return;
+    const act = el.getAttribute("data-action");
+    const id = el.getAttribute("data-id") || "";
+
+    switch (act) {
+      case "go": navigate(el.getAttribute("data-href")); break;
+      case "open-job": navigate("#/job/" + id); break;
+      case "modal-close": UI.closeModal(); break;
+
+      case "intake-save": intakeSave(el.getAttribute("data-print") === "1"); break;
+
+      case "ocr-scan": openOcr(el.getAttribute("data-target") || "iSerial", id); break;
+      case "ocr-camera": if ($("ocrCamInput")) $("ocrCamInput").click(); break;
+      case "ocr-photo": if ($("ocrFileInput")) $("ocrFileInput").click(); break;
+      case "ocr-pick": {
+        const value = el.getAttribute("data-value") || "";
+        const target = el.getAttribute("data-target") || "iSerial";
+        const jid = el.getAttribute("data-id") || "";
+        if (value) {
+          await applySerial(value, target, jid, (lastOcr && lastOcr.text) || "", { serialFromScan: true, toast: false });
+          UI.closeModal();
+          UI.toast(t("ocr.found") + ": " + value, "ok");
+        }
+        break;
+      }
+      case "serial-lookup": await manualLookup(el.getAttribute("data-target") || "iSerial", id); break;
+
+      case "cust-new": UI.openModal(Views.customerFormHTML(null)); break;
+      case "cust-edit": {
+        const c = Store.customer(id);
+        if (c) UI.openModal(Views.customerFormHTML(c));
+        break;
+      }
+      case "cust-save": {
+        const name = str("cName");
+        if (!name) { UI.toast(t("cust.needName"), "err"); break; }
+        const ph = str("cPhone"), alt = str("cAltPhone");
+        const data = {
+          name: name, type: str("cType") || "shop",
+          phone: ph ? (UI.prettyPhone(ph) || ph) : "",
+          altPhone: alt ? (UI.prettyPhone(alt) || alt) : "",
+          area: str("cArea"), address: str("cAddress"), notes: str("cNotes")
+        };
+        if (id) Store.updateCustomer(id, data); else Store.addCustomer(data);
+        UI.closeModal();
+        UI.toast(t("cust.saved"), "ok");
+        if (currentRoute().name === "customers") render();
+        break;
+      }
+      case "cust-del": {
+        const c = Store.customer(id);
+        if (!c) break;
+        if (!confirm(t("cust.deleteWarn") + "\n" + c.name)) break;
+        Store.deleteCustomer(id);
+        UI.toast(t("cust.deleted"), "ok");
+        refreshCustList();
+        break;
+      }
+      case "cust-newjob": navigate("#/intake/" + encodeURIComponent(id)); break;
+
+      case "status-save": await statusSave(id); break;
+
+      case "notes-save": {
+        Store.updateJob(id, { techNotes: str("jTech") });
+        UI.toast(t("toast.saved"), "ok"); render(); break;
+      }
+
+      case "part-add": {
+        const name = str("pName");
+        if (!name) { UI.toast(t("intake.needFields"), "err"); break; }
+        const j = Store.job(id); if (!j) break;
+        j.parts = j.parts || [];
+        j.parts.push({
+          name: name, qty: Math.max(0, num("pQty")), cost: Math.max(0, num("pCost")),
+          price: Math.max(0, num("pPrice")), billable: !!($("pBillable") && $("pBillable").checked)
+        });
+        Store.updateJob(id, { parts: j.parts });
+        Store.audit("job.part", "Part added to " + id + ": " + name, id);
+        Store.save();
+        render(); break;
+      }
+
+      case "part-del": {
+        const j = Store.job(id); if (!j) break;
+        const idx = parseInt(el.getAttribute("data-index"), 10);
+        (j.parts || []).splice(idx, 1);
+        Store.updateJob(id, { parts: j.parts });
+        render(); break;
+      }
+
+      case "charges-save": {
+        Store.updateJob(id, { labor: num("jLabor"), discount: num("jDiscount"), advance: num("jAdvance") });
+        UI.toast(t("toast.saved"), "ok"); render(); break;
+      }
+
+      case "pay-add": {
+        const amt = num("payAmt");
+        if (amt <= 0) { UI.toast(t("toast.err"), "err"); break; }
+        const j = Store.job(id); if (!j) break;
+        j.payments = j.payments || [];
+        j.payments.push({ amount: amt, method: str("payMethod") || "Cash", at: new Date().toISOString() });
+        Store.updateJob(id, { payments: j.payments });
+        Store.audit("job.payment", "Payment " + amt + " (" + str("payMethod") + ") on " + id, id);
+        Store.save();
+        UI.toast(t("toast.saved"), "ok"); render(); break;
+      }
+
+      case "pay-del": {
+        const j = Store.job(id); if (!j) break;
+        const idx = parseInt(el.getAttribute("data-index"), 10);
+        (j.payments || []).splice(idx, 1);
+        Store.updateJob(id, { payments: j.payments });
+        render(); break;
+      }
+
+      case "invoice-issue": {
+        const j = Store.job(id); if (!j) break;
+        if (!j.invoice) {
+          j.invoice = { no: Store.nextInvoiceNo(), issuedAt: new Date().toISOString() };
+          Store.audit("invoice.issue", "Invoice " + j.invoice.no + " issued for " + id, id);
+          Store.save();
+        }
+        UI.toast(t("toast.saved"), "ok"); render(); break;
+      }
+
+      case "invoice-bulk": {
+        let n = 0;
+        const now = new Date().toISOString();
+        Store.jobs().forEach(j => {
+          if (!j.invoice && j.status === "Delivered") {
+            j.invoice = { no: Store.nextInvoiceNo(), issuedAt: now };
+            Store.audit("invoice.issue", "Invoice " + j.invoice.no + " issued for " + j.id, j.id);
+            n += 1;
+          }
+        });
+        Store.save();
+        UI.toast(t("toast.saved") + (n ? " (" + n + ")" : ""), "ok");
+        render(); break;
+      }
+
+      case "print-jobcard": Views.printJobCard(id); break;
+      case "print-invoice": Views.printInvoice(id, el.getAttribute("data-mode") || "invoice"); break;
+
+      case "warranty-save": {
+        const j = Store.job(id); if (!j) break;
+        const days = Math.max(0, num("jWdays"));
+        const policy = ($("jPolicy") || {}).value || j.warrantyPolicy || "keep";
+        j.warranty = j.warranty || { days: days, start: "", expiry: "" };
+        j.warranty.days = days;
+        j.warrantyPolicy = policy;
+        if (j.status === "Delivered" || j.status === "Closed (Warranty)") {
+          const base = j.deliveredAt || new Date().toISOString();
+          if (j.type === "WARRANTY" && policy === "keep") {
+            const p = j.parentId ? Store.job(j.parentId) : null;
+            if (p && p.warranty && p.warranty.expiry) j.warranty.expiry = p.warranty.expiry;
+            else j.warranty.expiry = days > 0 ? Store.addDays(base, days) : "";
+            j.warranty.start = (j.warranty.start || (p && p.warranty && p.warranty.start) || "");
+          } else {
+            j.warranty.start = days > 0 ? base : "";
+            j.warranty.expiry = days > 0 ? Store.addDays(base, days) : "";
+          }
+        }
+        Store.updateJob(id, {});
+        Store.save();
+        UI.toast(t("toast.saved"), "ok"); render(); break;
+      }
+
+      case "spawn-claim": spawnModal(id); break;
+      case "spawn-confirm": spawnConfirm(id); break;
+
+      case "job-delete": {
+        if (!confirm(t("c.delete") + " " + id + " ?")) break;
+        Store.deleteJob(id);
+        UI.toast(t("job.deleted"), "ok");
+        navigate("#/dashboard"); break;
+      }
+
+      case "wa-job": UI.openWhatsApp(id, el.getAttribute("data-type") || "status"); break;
+
+      case "photo-pick": pickPhoto(id); break;
+      case "photo-del": await deletePhoto(id, el.getAttribute("data-photo")); break;
+
+      case "w-search": {
+        const q = str("wSearch");
+        const list = q ? Store.findParentCandidates(q) : [];
+        const box = $("wResults");
+        if (box) box.innerHTML = q ? Views.wResultsHTML(list) : "";
+        break;
+      }
+
+      case "tpl-save": {
+        const type = ($("tplType") || {}).value;
+        const lang = ($("tplLang") || {}).value || LANG;
+        const body = ($("tplBody") || {}).value || "";
+        if (!type || !lang) break;
+        const s = Store.settings();
+        s.templates = s.templates || {};
+        s.templates[lang] = s.templates[lang] || {};
+        s.templates[lang][type] = body;
+        Store.save();
+        UI.toast(t("toast.saved"), "ok"); break;
+      }
+
+      case "tpl-reset": {
+        const type = ($("tplType") || {}).value;
+        const lang = ($("tplLang") || {}).value || LANG;
+        const s = Store.settings();
+        s.templates[lang][type] = DEFAULT_TEMPLATES[lang][type];
+        Store.save();
+        if ($("tplBody")) $("tplBody").value = DEFAULT_TEMPLATES[lang][type];
+        UI.toast(t("toast.saved"), "ok"); break;
+      }
+
+      case "msg-generate": msgGenerate(); break;
+
+      case "msg-send": {
+        const jobId = ($("pvJob") || {}).value;
+        if (!jobId) { UI.toast(t("msg.pickJobFirst"), "err"); break; }
+        const j = Store.job(jobId);
+        if (!j || !UI.normalizePhone(j.customer.phone)) { UI.toast(t("toast.noPhone"), "err"); break; }
+        const type = ($("pvType") || {}).value || "status";
+        let text = ($("pvBody") || {}).value || "";
+        if (!text.trim()) text = UI.buildMessage(jobId, type, LANG);
+        UI.logWhatsApp(jobId, type, text);
+        window.open(UI.waLink(j.customer.phone, text), "_blank", "noopener");
+        UI.toast(t("toast.waLogged"), "ok");
+        break;
+      }
+
+      case "msg-copy": {
+        const text = ($("pvBody") || {}).value || "";
+        if (text) UI.copyText(text);
+        break;
+      }
+
+      case "settings-save": settingsSave(); break;
+      case "tg-save": tgSave(); break;
+      case "tg-test": await tgTest(); break;
+      case "tg-backup": await tgBackup(); break;
+
+      case "backup-export": {
+        const json = Store.backupJSON();
+        UI.download(Store.backupFilename(), json, "application/json");
+        UI.toast(t("set.downloadOk"), "ok");
+        if (currentRoute().name === "settings") render();
+        break;
+      }
+
+      case "backup-import": {
+        const inp = $("importFile");
+        if (inp) inp.click();
+        break;
+      }
+
+      case "data-reset": {
+        if (str("resetWord") !== "DELETE") { UI.toast(t("set.resetConfirm"), "err"); break; }
+        if (!confirm(t("set.resetWarn"))) break;
+        Store.reset();
+        Store.init();
+        UI.toast(t("set.resetDone"), "ok");
+        navigate("#/dashboard");
+        render();
+        break;
+      }
+
+      case "quick-backup": {
+        UI.download(Store.backupFilename(), Store.backupJSON(), "application/json");
+        UI.toast(t("set.downloadOk"), "ok");
+        break;
+      }
+    }
+  });
+
+  /* ================= INPUT / CHANGE EVENTS ================= */
+  document.addEventListener("input", function (ev) {
+    const id = ev.target.id;
+    if (id === "dashSearch") refreshJobList();
+    if (id === "custSearch") refreshCustList();
+  });
+
+  document.addEventListener("change", function (ev) {
+    const id = ev.target.id;
+    if (id === "dashType" || id === "dashStatus") refreshJobList();
+    if (id === "custTypeFilter") refreshCustList();
+
+    /* intake: pick a saved customer / auto-fill from a typed customer name */
+    if (id === "iCustomerPick") {
+      const c = Store.customer(ev.target.value);
+      if (c) {
+        if ($("iName")) $("iName").value = c.name;
+        if ($("iPhone")) $("iPhone").value = c.phone ? (UI.prettyPhone(c.phone) || c.phone) : "";
+        if ($("iAltPhone")) $("iAltPhone").value = c.altPhone ? (UI.prettyPhone(c.altPhone) || c.altPhone) : "";
+        if ($("iAddress")) $("iAddress").value = c.address || (c.area ? c.area + ", Sri Lanka" : "");
+      }
+    }
+    if (id === "iName") {
+      const nm = str("iName");
+      if (nm) {
+        const c = Store.findCustomerMatch(nm, "");
+        if (c) {
+          if ($("iPhone") && !str("iPhone") && c.phone) $("iPhone").value = UI.prettyPhone(c.phone) || c.phone;
+          if ($("iAltPhone") && !str("iAltPhone") && c.altPhone) $("iAltPhone").value = UI.prettyPhone(c.altPhone) || c.altPhone;
+          if ($("iAddress") && !str("iAddress") && (c.address || c.area)) $("iAddress").value = c.address || (c.area + ", Sri Lanka");
+          if ($("iCustomerPick")) $("iCustomerPick").value = c.id;
+        }
+      }
+    }
+
+    /* intake: serial typed manually → analyze serial format / board + optional vendor proxy */
+    if (id === "iSerial") {
+      const sn = str("iSerial");
+      if (sn.length >= 5) {
+        const text = (lastOcr && lastOcr.text && lastOcr.target === "iSerial") ? lastOcr.text : "";
+        analyzeSerial(sn, text).then(info => applyLookup(info, "iSerial", "", "", {}));
+      }
+    }
+
+    /* intake: common fault picker appends to the Reported Fault box */
+    if (id === "iFaultPick") {
+      const idx = ev.target.value;
+      if (idx !== "" && idx != null) {
+        const txt = Lookup.faults(LANG)[Number(idx)];
+        const box = $("iFault");
+        if (box && txt && box.value.indexOf(txt) < 0) {
+          const cur = box.value.trim().replace(/[;\s]+$/, "");
+          box.value = cur ? cur + "; " + txt : txt;
+        }
+        ev.target.value = "";
+      }
+    }
+
+    if (id === "tplType" || id === "tplLang") {
+      const type = ($("tplType") || {}).value;
+      const lang = ($("tplLang") || {}).value || LANG;
+      if ($("tplBody")) $("tplBody").value = UI.getTemplate(lang, type);
+    }
+    if (id === "pvJob" || id === "pvType") msgGenerate();
+
+    if (id === "importFile") {
+      const file = ev.target.files && ev.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        let parsed = null;
+        try { parsed = JSON.parse(reader.result); } catch (e) { parsed = null; }
+        if (!parsed || !Array.isArray(parsed.jobs)) { UI.toast(t("set.importBad"), "err"); ev.target.value = ""; return; }
+        const mode = ($("importMode") || {}).value || "replace";
+        if (!confirm(t("set.importWarn"))) { ev.target.value = ""; return; }
+        const res = Store.importObject(parsed, mode);
+        if (!res.ok) { UI.toast(t("set.importBad"), "err"); }
+        else {
+          UI.toast(t("set.importDone", { n: res.count }), "ok");
+          const s = Store.settings();
+          LANG = s.lang === "en" ? "en" : "si";
+          setLang(LANG);
+          render();
+        }
+        ev.target.value = "";
+      };
+      reader.readAsText(file);
+    }
+
+    if (ev.target.classList && ev.target.classList.contains("check")) {
+      // updates handled on click of label checkbox natively
+    }
+  });
+
+  document.addEventListener("change", function (ev) {
+    if (ev.target && ev.target.type === "checkbox" && ev.target.closest("label.check")) {
+      ev.target.closest("label.check").classList.toggle("on", ev.target.checked);
+    }
+  });
+
+  /* modal backdrop close */
+  document.addEventListener("click", function (ev) {
+    const m = $("modal");
+    if (ev.target === m) UI.closeModal();
+  });
+
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") UI.closeModal();
+  });
+
+  /* language toggle */
+  $("btnLang").addEventListener("click", function () {
+    LANG = LANG === "si" ? "en" : "si";
+    Store.settings().lang = LANG;
+    Store.save();
+    setLang(LANG);
+    render();
+  });
+
+  /* ================= BOOT ================= */
+  window.addEventListener("hashchange", render);
+
+  Store.init();
+  const savedLang = Store.settings().lang;
+  if (savedLang === "en") LANG = "en";
+  setLang(LANG);
+
+  if (!location.hash) location.hash = "#/dashboard";
+  render();
+  settingsRefreshTelegram();
+
+  /* PWA service worker (only when served over http/https) */
+  if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {
+    window.addEventListener("load", function () {
+      navigator.serviceWorker.register("sw.js").catch(function () { /* offline cache optional */ });
+    });
+  }
+})();
