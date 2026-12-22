@@ -3,6 +3,8 @@
 **Laptop Chip-Level Repair Workshop Management System** · Dehiwala, Sri Lanka
 100% free · no server · no monthly cost · works on phone & laptop browsers (PWA).
 
+🌐 **Live site (නොමිලේ hosting + නොමිලේ HTTPS domain):** **https://ruwan2012-web.github.io/btech-fix/**
+
 > සියලු දත්ත ගබඩා වන්නේ **ඔබේ උපාංගයේ browser එකේ (localStorage + IndexedDB)** ය. අන්තර්ජාලය නැතිවත් වැඩ කරයි. දත්ත සුරැකීමට සහ උපාංග මාරු කිරීමට **JSON උපස්ථය** (Settings → Download JSON backup) භාවිත කරන්න.
 
 ---
@@ -65,17 +67,17 @@ btech app/
 
 ## 3. ඉක්මන් ආරම්භය
 
-1. `index.html` එක browser එකෙන් open කරන්න හෝ Cloudflare Pages / GitHub Pages වලට upload කර `https://…` link එකෙන් open කරන්න (කැමරාව + OCR සඳහා `https://` හෝ `localhost` අවශ්‍යයි).
+1. **https://ruwan2012-web.github.io/btech-fix/** link එක open කරන්න (hosting නොමිලේ, HTTPS සමඟ — කැමරාව + OCR වැඩ කරයි). Local වශයෙන් `index.html` එකෙන් හෝ `node tests/serve.mjs 8787` → `http://127.0.0.1:8787/index.html` හරහාත් open කළ හැක.
 2. **භාරගැනීම** → පළමු Job එක ඇතුළත් කරන්න → Job Card එක print කරන්න.
 3. **සැකසුම්** → ව්‍යාපාරයේ නම, දුරකථන අංකය (`+94 76 772 5492`), ලිපිනය, විවෘත වේලාවන් දැනටමත් පිරී ඇත — අවශ්‍ය නම් වෙනස් කර Save කරන්න (බිල්පත්වල මුද්‍රණය වේ).
 4. සෑම දිනකම වැසීමට පෙර **⤓ (top bar)** හෝ Settings → *Download JSON backup* → ලැබෙන `btech_fix_backup_YYYY-MM-DD_HHMM.json` එක Telegram (Saved Messages / Private Channel) වෙත යවන්න.
 
-### Cloudflare Pages (නොමිලේ HTTPS link)
-1. [dash.cloudflare.com](https://dash.cloudflare.com) → **Workers & Pages** → **Create** → **Pages** → **Upload assets**.
-2. Project name: `btech-fix` → මෙම ෆෝල්ඩරයේ ෆයිල් සියල්ල (index.html, css/, js/, assets/, vendor/, manifest.webmanifest, sw.js) drag & drop → **Deploy**. (`vendor/` ෆෝල්ඩරය අනිවාර්යයි — OCR engine එක එහි ඇත. `tests/` අවශ්‍ය නැහැ.)
-3. ලැබෙන `https://btech-fix.pages.dev` link එක Phone එකේ Chrome/Safari වලින් open කර **Add to Home Screen** කරන්න.
-
-> **GitHub Pages:** repo එකකට ඔක්කොම upload කර Settings → Pages → Branch: `main` / root සේව් කරන්න. (`https://<user>.github.io/<repo>/`) — සියලු paths relative නිසා sub-path එකේත් වැඩ කරයි.
+### 🌐 Live hosting — GitHub Pages (නොමිලේ, දැනටමත් online)
+- **URL:** https://ruwan2012-web.github.io/btech-fix/ · **Repo:** https://github.com/ruwan2012-web/btech-fix (public, branch `main`, root folder)
+- **Domain:** `ruwan2012-web.github.io` යනු GitHub Pages වල නොමිලේ ලැබෙන HTTPS subdomain එකයි (වෙනම domain එකකට මුදල් ගෙවීමට අවශ්‍ය නැහැ). GitHub Pages Settings → Pages → *Enforce HTTPS* සක්‍රීයයි.
+- **Upload වී ඇති ෆයිල්:** `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/tesseract/` (OCR engine ~9 MB — අනිවාර්යයි), `README.md`. `tests/` hosting එකට අවශ්‍ය නැහැ.
+- **අලුත් version එකක් දැමීමට:** ෆයිල් වෙනස් කර → `sw.js` හි `CACHE` bump කර → `git add -A && git commit -m "..." && git push` (branch `main`). Push කර විනාඩි 1–3 කින් site එක update වේ.
+- **වෙනත් නොමිලේ විකල්පය:** Cloudflare Pages — [dash.cloudflare.com](https://dash.cloudflare.com) → Workers & Pages → Create → Pages → Upload assets → ෆෝල්ඩරයේ ෆයිල් සියල්ල (vendor/ සමඟ) drag & drop කර `https://<project>.pages.dev` link එකක් ලබාගන්න.
 
 ### උපාංග දෙකක් අතර මාරු වීම (Phone ↔ Laptop)
 Browser data එක උපාංගයෙන් උපාංගයට ස්වයංක්‍රීයව යන්නේ නැහැ. එබැවින්:
@@ -110,7 +112,7 @@ Browser data එක උපාංගයෙන් උපාංගයට ස්ව�
 
 ## 7. Hosting එකකට අලුත් version එකක් දැමීම
 
-`sw.js` තුළ `const CACHE = "btechfix-v5";` → `v6` ලෙස වැඩි කර, commit කරන්න. නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක.
+`sw.js` තුළ `const CACHE = "btechfix-v5";` → `v6` ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
 
 ---
 
