@@ -665,8 +665,42 @@ const Views = (() => {
   }
 
   /* ================= SETTINGS ================= */
+  function tgModeLabel(m) {
+    const k = "set.tgMode." + (m || "manual");
+    const label = t(k);
+    return label === k ? (m || "manual") : label;
+  }
+
+  function tgStatusHTML(s) {
+    const tg = s.telegram || {};
+    const lines = [];
+    if (tg.lastSyncAt) {
+      lines.push('<div class="small">' + esc(t("set.tgLastSync", {
+        d: fmtDateTime(tg.lastSyncAt),
+        jobs: Number(tg.lastSyncJobs) || 0,
+        kb: Math.max(1, Math.round((Number(tg.lastSyncBytes) || 0) / 1024)),
+        mode: tgModeLabel(tg.lastSyncMode)
+      })) + '</div>');
+    } else if (!tg.lastSyncStatus) {
+      lines.push('<div class="small muted">' + esc(t("set.tgNever")) + '</div>');
+    }
+    if (tg.lastSyncStatus === "error") {
+      lines.push('<div class="warn-box" style="margin-top:8px">' + esc(t("set.tgLastError", { err: tg.lastSyncError || "error" })) + '</div>');
+    }
+    if (tg.lastRestoreAt) {
+      lines.push('<div class="tiny muted" style="margin-top:6px">' + esc(t("set.tgLastRestore", { d: fmtDateTime(tg.lastRestoreAt) })) + '</div>');
+    }
+    const log = Array.isArray(tg.syncLog) ? tg.syncLog.slice(0, 3) : [];
+    if (log.length) {
+      lines.push('<div class="tiny muted" style="margin-top:8px">' + esc(t("set.tgHistory")) + ':</div>' +
+        log.map(x => '<div class="tiny muted">• ' + esc(fmtDateTime(x.at) + " — " + (Number(x.jobs) || 0) + " jobs · " + tgModeLabel(x.mode)) + '</div>').join(""));
+    }
+    return '<div id="tgCloudStatus">' + lines.join("") + '</div>';
+  }
+
   function settings() {
     const s = Store.settings();
+    const tg = s.telegram || {};
     const db = Store.data();
     const claims = db.jobs.filter(j => j.type === "WARRANTY").length;
     return head(t("set.title"), t("set.sub")) +
@@ -718,16 +752,33 @@ const Views = (() => {
         '<div class="warn-box">' + esc(t("set.importWarn")) + '</div>') +
 
       card(t("set.telegram"),
-        field(t("set.token"), '<input type="password" id="sTgToken" value="' + UI.attr((s.telegram || {}).token || "") + '" placeholder="123456789:AA...">') +
-        field(t("set.chatId"), '<input type="text" id="sTgChat" value="' + UI.attr((s.telegram || {}).chatId || "") + '" placeholder="-100...">') +
-        '<label class="check" style="margin-bottom:8px"><input type="checkbox" id="sTgAlerts"' + ((s.telegram || {}).alerts ? " checked" : "") + '> ' + esc(t("set.alerts")) + '</label>' +
-        '<label class="check" style="margin-bottom:8px"><input type="checkbox" id="sTgAuto"' + ((s.telegram || {}).autoBackup ? " checked" : "") + '> ' + esc(t("set.autoBackup")) + '</label>' +
-        '<div class="warn-box">' + esc(t("set.tokenWarn")) + '</div>',
+        '<div class="info-box" style="margin-bottom:12px">' +
+          '<strong>' + esc(t("set.tgGuide")) + '</strong><br>' +
+          esc(t("set.tgStep1")) + '<br>' + esc(t("set.tgStep2")) + '<br>' + esc(t("set.tgStep3")) + '<br>' + esc(t("set.tgStep4")) +
+          '<div style="margin-top:6px"><a href="https://t.me/BotFather" target="_blank" rel="noopener">@BotFather ↗</a></div>' +
+        '</div>' +
+        field(t("set.token"), '<input type="password" id="sTgToken" value="' + UI.attr(tg.token || "") + '" placeholder="123456789:AA..." autocomplete="off">') +
+        field(t("set.chatId"), '<div class="row" style="flex-wrap:nowrap"><input type="text" id="sTgChat" value="' + UI.attr(tg.chatId || "") + '" placeholder="-100..." style="flex:1;min-width:0;width:auto"><button class="btn btn-sm" type="button" data-action="tg-detect">' + esc(t("set.detectChat")) + '</button></div>') +
+        '<label class="check" style="margin-bottom:8px"><input type="checkbox" id="sTgAutoSave"' + (tg.autoSave ? " checked" : "") + '> ' + esc(t("set.autoSave")) + '</label>' +
+        '<label class="check" style="margin-bottom:8px"><input type="checkbox" id="sTgAlerts"' + (tg.alerts ? " checked" : "") + '> ' + esc(t("set.alerts")) + '</label>' +
+        '<label class="check" style="margin-bottom:8px"><input type="checkbox" id="sTgAuto"' + (tg.autoBackup ? " checked" : "") + '> ' + esc(t("set.autoBackup")) + '</label>' +
+        '<div class="sep"></div>' +
+        tgStatusHTML(s) +
+        '<div class="sep"></div>' +
+        field(t("set.tgRestoreMode"), '<select id="tgRestoreMode">' +
+          '<option value="replace">' + esc(t("set.importReplace")) + '</option>' +
+          '<option value="merge">' + esc(t("set.importMerge")) + '</option>' +
+          '</select>', t("set.tgRestoreHint")) +
+        '<div class="row">' +
+          '<button class="btn btn-sm" type="button" data-action="tg-restore" data-source="auto">☁️ ' + esc(t("set.tgRestore")) + '</button>' +
+          '<button class="btn btn-sm" type="button" data-action="tg-restore" data-source="updates">📨 ' + esc(t("set.tgRestoreFwd")) + '</button>' +
+        '</div>' +
+        '<div class="warn-box" style="margin-top:10px">' + esc(t("set.tokenWarn")) + '</div>',
         {
           foot: '<div class="row">' +
             '<button class="btn btn-primary" data-action="tg-save">' + esc(t("c.save")) + '</button>' +
             '<button class="btn" data-action="tg-test">' + esc(t("set.test")) + '</button>' +
-            '<button class="btn" data-action="tg-backup">' + esc(t("set.sendBackup")) + '</button>' +
+            '<button class="btn" data-action="tg-backup">☁️ ' + esc(t("set.sendBackup")) + '</button>' +
             '</div>'
         }) +
 
@@ -750,7 +801,7 @@ const Views = (() => {
         '<dt>Schema</dt><dd class="mono">1</dd>' +
         '<dt>' + esc(t("set.storage")) + '</dt><dd>' + esc(Store.storageSizeKB()) + ' KB</dd>' +
         '</div>' +
-        '<div class="tiny muted" style="margin-top:8px">Local-first · localStorage + IndexedDB · Cloudflare/GitHub Pages ready · Telegram backup optional</div>') +
+        '<div class="tiny muted" style="margin-top:8px">Local-first · localStorage + IndexedDB · Cloudflare/GitHub Pages ready · Telegram Cloud Storage optional</div>') +
 
       '</div>';
   }
@@ -857,7 +908,7 @@ const Views = (() => {
   return {
     dashboard, jobListHTML, filteredJobs, intake, jobDetail,
     customers, custListHTML, customerFormHTML,
-    warranty, wResultsHTML, claimsHTML, invoices, messages, settings,
+    warranty, wResultsHTML, claimsHTML, invoices, messages, settings, tgStatusHTML,
     printJobCard, printInvoice, statusBadge, warrantyBadge
   };
 })();

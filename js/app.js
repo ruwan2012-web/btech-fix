@@ -500,8 +500,22 @@
     s.telegram.chatId = str("sTgChat");
     s.telegram.alerts = !!($("sTgAlerts") && $("sTgAlerts").checked);
     s.telegram.autoBackup = !!($("sTgAuto") && $("sTgAuto").checked);
+    s.telegram.autoSave = !!($("sTgAutoSave") && $("sTgAutoSave").checked);
     Store.save();
     UI.toast(t("set.tgSaved"), "ok");
+  }
+
+  async function tgDetect() {
+    const token = str("sTgToken");
+    if (!token) { UI.toast(t("set.tgDetectNeedToken"), "err"); return; }
+    try {
+      const res = await Store.tgDetectChat(token);
+      if ($("sTgChat")) $("sTgChat").value = res.chat.chatId;
+      UI.toast(t("set.tgDetectOk", { title: res.chat.title || res.chat.type || "chat", id: res.chat.chatId }), "ok");
+    } catch (e) {
+      if (e && e.message === "tg-no-chat") UI.toast(t("set.tgDetectNone"), "err");
+      else UI.toast(t("set.tgDetectErr") + ": " + ((e && e.message) || e), "err");
+    }
   }
 
   async function tgTest() {
@@ -517,15 +531,81 @@
   async function tgBackup() {
     if (!Store.tgConfigured()) { UI.toast(t("toast.noTg"), "err"); return; }
     try {
-      await Store.tgSendBackup();
-      Store.settings().lastBackupAt = new Date().toISOString();
-      Store.save();
+      await Store.tgSendBackup("manual");
       UI.toast(t("toast.backupSent"), "ok");
       if (currentRoute().name === "settings") render();
     } catch (e) {
       UI.toast(t("toast.backupFail") + ": " + e.message, "err");
+      if (currentRoute().name === "settings") render();
     }
   }
+
+  async function tgRestore(source) {
+    if (!Store.tgConfigured()) { UI.toast(t("toast.noTg"), "err"); return; }
+    const mode = ($("tgRestoreMode") || {}).value === "merge" ? "merge" : "replace";
+    if (!confirm(t("set.tgRestoreConfirm"))) return;
+    try {
+      const res = await Store.tgRestore(mode, source || "auto");
+      LANG = Store.settings().lang === "en" ? "en" : "si";
+      setLang(LANG);
+      UI.toast(t("set.tgRestored", { n: res.count }), "ok");
+      render();
+    } catch (e) {
+      const msg = (e && e.message) || "";
+      if (msg === "tg-no-backup") UI.toast(t("set.tgRestoreNone"), "err");
+      else if (msg === "tg-invalid-backup") UI.toast(t("set.tgRestoreBad"), "err");
+      else UI.toast(t("set.tgRestoreFail") + ": " + msg, "err");
+    }
+  }
+
+  /* Telegram auto-save: every real data change is uploaded once, after a short pause.
+     Sync metadata (lastSyncAt etc.) is ignored by Store.cloudSignature(), so an upload
+     never schedules another upload. */
+  let tgAutoTimer = null;
+  let tgAutoBusy = false;
+  let tgAutoAgain = false;
+  let tgAutoFailShown = false;
+
+  function tgStatusRefresh() {
+    const el = $("tgCloudStatus");
+    if (el && Views.tgStatusHTML) el.innerHTML = Views.tgStatusHTML(Store.settings());
+  }
+
+  function tgAutoSchedule() {
+    if (tgAutoTimer) { clearTimeout(tgAutoTimer); tgAutoTimer = null; }
+    const tg = Store.settings().telegram || {};
+    if (!tg.autoSave || !Store.tgConfigured()) return;
+    tgAutoTimer = setTimeout(function () { tgAutoTimer = null; tgAutoRun(); }, 3000);
+  }
+
+  async function tgAutoRun() {
+    const tg = Store.settings().telegram || {};
+    if (!tg.autoSave || !Store.tgConfigured()) return;
+    if (tgAutoBusy) { tgAutoAgain = true; return; }
+    tgAutoBusy = true;
+    try {
+      await Store.tgSendBackup("auto");
+      tgAutoFailShown = false;
+      tgStatusRefresh();
+    } catch (e) {
+      console.warn("Telegram auto-save failed", e);
+      tgStatusRefresh();
+      if (!tgAutoFailShown) {
+        tgAutoFailShown = true;
+        UI.toast(t("toast.autoSaveFail") + ": " + ((e && e.message) || e), "err");
+      }
+    } finally {
+      tgAutoBusy = false;
+      if (tgAutoAgain) { tgAutoAgain = false; tgAutoSchedule(); }
+    }
+  }
+
+  /* When a save failed because the device was offline, retry as soon as the
+     browser reports that connectivity is back. */
+  window.addEventListener("online", function () {
+    const tg = Store.settings().telegram || {};
+    if (tg.autoSave && Store.tgConfigured() && tg.lastSyncStatus === "error") tgAutoSchedule();
+  });
 
   function settingsRefreshTelegram() {
     const s = Store.settings();
@@ -534,11 +614,13 @@
       if (s.lastAutoBackupDate !== today) {
         s.lastAutoBackupDate = today;
         Store.save();
-        Store.tgSendBackup().then(() => {
-          s.lastBackupAt = new Date().toISOString();
-          Store.save();
+        Store.tgSendBackup("daily").then(() => {
+          tgStatusRefresh();
           UI.toast(t("toast.backupSent"), "ok");
-        }).catch(e => console.warn("Auto backup failed", e));
+        }).catch(e => {
+          tgStatusRefresh();
+          console.warn("Auto backup failed", e);
+        });
       }
     }
   }
@@ -783,8 +865,10 @@
 
       case "settings-save": settingsSave(); break;
       case "tg-save": tgSave(); break;
+      case "tg-detect": await tgDetect(); break;
       case "tg-test": await tgTest(); break;
       case "tg-backup": await tgBackup(); break;
+      case "tg-restore": await tgRestore(el.getAttribute("data-source") || "auto"); break;
 
       case "backup-export": {
         const json = Store.backupJSON();
@@ -942,6 +1026,7 @@
   window.addEventListener("hashchange", render);
 
   Store.init();
+  Store.setChangeHandler(tgAutoSchedule);
   const savedLang = Store.settings().lang;
   if (savedLang === "en") LANG = "en";
   setLang(LANG);

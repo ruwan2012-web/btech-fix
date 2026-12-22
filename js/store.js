@@ -140,7 +140,13 @@ const DEFAULT_SETTINGS = {
   laborDefault: 0,
   checkFeeDefault: 0,
   lang: "si",
-  telegram: { token: "", chatId: "", alerts: false, autoBackup: false },
+  telegram: {
+    token: "", chatId: "", alerts: false,
+    autoSave: false, autoBackup: false,
+    lastSyncAt: "", lastSyncMode: "", lastSyncStatus: "", lastSyncError: "", lastSyncAttemptAt: "",
+    lastSyncMessageId: null, lastSyncFileId: "", lastSyncBytes: 0, lastSyncJobs: 0,
+    lastRestoreAt: "", syncLog: []
+  },
   lookupProxy: "",
   templates: DEFAULT_TEMPLATES,
   lastBackupAt: "",
@@ -164,6 +170,43 @@ function blankDB() {
 
 const Store = (() => {
   let db = null;
+  let changeCb = null;
+  let lastSig = "";
+
+  /* Telegram sync metadata changes on every upload; never let it count as a data change. */
+  const TG_META_KEYS = [
+    "lastSyncAt", "lastSyncMode", "lastSyncStatus", "lastSyncError", "lastSyncAttemptAt",
+    "lastSyncMessageId", "lastSyncFileId", "lastSyncBytes", "lastSyncJobs",
+    "lastRestoreAt", "syncLog", "lastAutoBackupDate"
+  ];
+
+  function cloudSignature() {
+    if (!db) return "";
+    const srcSettings = db.settings || {};
+    const settings = {};
+    Object.keys(srcSettings).sort().forEach(k => {
+      if (k === "telegram" || k === "lastBackupAt" || k === "lastAutoBackupDate") return;
+      settings[k] = srcSettings[k];
+    });
+    const tg = {};
+    const srcTg = srcSettings.telegram || {};
+    Object.keys(srcTg).sort().forEach(k => {
+      if (TG_META_KEYS.indexOf(k) >= 0) return;
+      tg[k] = srcTg[k];
+    });
+    return JSON.stringify({
+      jobs: db.jobs || [],
+      customers: db.customers || [],
+      counters: db.counters || {},
+      settings: settings,
+      telegram: tg
+    });
+  }
+
+  function setChangeHandler(fn) {
+    changeCb = typeof fn === "function" ? fn : null;
+    lastSig = cloudSignature();
+  }
 
   function deepMerge(base, extra) {
     const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
@@ -224,6 +267,13 @@ const Store = (() => {
   function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(db));
+      const sig = cloudSignature();
+      if (sig !== lastSig) {
+        lastSig = sig;
+        if (changeCb) {
+          try { changeCb(); } catch (e) { console.warn("Change handler failed", e); }
+        }
+      }
       return true;
     } catch (e) {
       console.error("Save failed", e);
@@ -644,12 +694,15 @@ const Store = (() => {
   function exportObject() {
     db.settings.lastBackupAt = new Date().toISOString();
     save();
-    // Deep copy so callers (and tests) hold an independent snapshot
+    // Deep copy so callers (and tests) hold an independent snapshot.
+    // The bot token is a device secret: never write it into a backup file.
+    const settingsCopy = JSON.parse(JSON.stringify(db.settings));
+    if (settingsCopy.telegram) settingsCopy.telegram.token = "";
     return JSON.parse(JSON.stringify({
       app: "BTechFix",
       schema: 1,
       exportedAt: new Date().toISOString(),
-      settings: db.settings,
+      settings: settingsCopy,
       counters: db.counters,
       jobs: db.jobs,
       customers: db.customers,
@@ -686,6 +739,16 @@ const Store = (() => {
     }
     const fresh = deepMerge(blankDB(), src);
     fresh.settings = deepMerge(blankDB().settings, src.settings || {});
+    // Keep this device connected to Telegram when it already has a bot token:
+    // backup files intentionally do not carry the token.
+    const curTg = db.settings.telegram || {};
+    if (curTg.token) {
+      const keepTg = {};
+      ["token", "chatId", "autoSave", "autoBackup", "alerts"].concat(TG_META_KEYS).forEach(k => {
+        if (curTg[k] !== undefined) keepTg[k] = curTg[k];
+      });
+      fresh.settings.telegram = Object.assign({}, fresh.settings.telegram || {}, keepTg);
+    }
     db = fresh;
     audit("data.import", "Restored backup: " + db.jobs.length + " jobs");
     save();
@@ -697,19 +760,32 @@ const Store = (() => {
     save();
   }
 
-  /* ---------- telegram ---------- */
+  /* ---------- telegram cloud storage (Bot API) ---------- */
   function tgConfigured() {
     const tg = db.settings.telegram || {};
     return !!(tg.token && tg.chatId);
   }
 
-  async function tgCall(method, payload, isForm) {
+  async function tgFetch(url, opts, ms) {
+    const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), ms || 25000) : null;
+    try {
+      const init = Object.assign({}, opts || {});
+      if (ctrl) init.signal = ctrl.signal;
+      return await fetch(url, init);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function tgCall(method, payload, isForm, tokenOverride) {
     const tg = db.settings.telegram || {};
-    if (!tg.token) throw new Error("no-token");
-    const url = "https://api.telegram.org/bot" + tg.token + "/" + method;
-    const res = await fetch(url, isForm
+    const token = String(tokenOverride || tg.token || "").trim();
+    if (!token) throw new Error("no-token");
+    const url = "https://api.telegram.org/bot" + token + "/" + method;
+    const res = await tgFetch(url, isForm
       ? { method: "POST", body: payload }
-      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload || {}) }, 25000);
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.ok === false) throw new Error((json && json.description) || ("HTTP " + res.status));
     return json;
@@ -726,15 +802,181 @@ const Store = (() => {
     });
   }
 
-  async function tgSendBackup() {
+  async function tgMe(tokenOverride) {
+    const j = await tgCall("getMe", {}, false, tokenOverride);
+    return (j && j.result) || {};
+  }
+
+  /* Read recent bot updates (never consumed: no offset is sent) to find the chat
+     the user just added the bot to / started. Works for private chats, groups and
+     channels (channel_post / my_chat_member). */
+  async function tgDetectChat(tokenOverride) {
+    const token = String(tokenOverride || (db.settings.telegram || {}).token || "").trim();
+    if (!token) throw new Error("no-token");
+    const me = await tgMe(token);
+    const up = await tgCall("getUpdates", { timeout: 0, limit: 100 }, false, token);
+    const updates = (Array.isArray(up.result) ? up.result.slice() : [])
+      .sort((a, b) => (Number(b.update_id) || 0) - (Number(a.update_id) || 0));
+    let chat = null;
+    for (const u of updates) {
+      const raw = u.channel_post || u.message || u.edited_message || u.my_chat_member || u.chat_member || u.edited_channel_post;
+      const c = raw && raw.chat;
+      if (!c || c.id == null) continue;
+      chat = {
+        chatId: String(c.id),
+        title: c.title || c.username || [c.first_name, c.last_name].filter(Boolean).join(" ") || "",
+        type: c.type || "private",
+        updateId: u.update_id
+      };
+      break;
+    }
+    if (!chat) {
+      const err = new Error("tg-no-chat");
+      err.botUsername = me.username || "";
+      throw err;
+    }
+    return { ok: true, botUsername: me.username || "", botName: me.first_name || "", chat: chat };
+  }
+
+  function tgParseBackupText(text) {
+    let obj = null;
+    try { obj = JSON.parse(String(text || "")); } catch (e) { return null; }
+    if (!obj || obj.app !== "BTechFix" || !Array.isArray(obj.jobs)) return null;
+    return obj;
+  }
+
+  async function tgDownloadFile(fileId) {
     const tg = db.settings.telegram || {};
+    if (!tg.token) throw new Error("no-token");
+    const info = await tgCall("getFile", { file_id: fileId });
+    const f = (info && info.result) || {};
+    if (!f.file_path) throw new Error("tg-no-file");
+    const res = await tgFetch("https://api.telegram.org/file/bot" + tg.token + "/" + f.file_path, { method: "GET" }, 30000);
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    return { text: await res.text(), filePath: f.file_path, size: Number(f.file_size) || 0 };
+  }
+
+  function tgRememberSync(mode, ok, info) {
+    const tg = db.settings.telegram;
+    if (!tg) return;
+    const now = new Date().toISOString();
+    if (ok) {
+      tg.lastSyncAt = now;
+      tg.lastSyncMode = mode;
+      tg.lastSyncStatus = "ok";
+      tg.lastSyncError = "";
+      if (info) {
+        tg.lastSyncMessageId = info.messageId == null ? null : info.messageId;
+        tg.lastSyncFileId = info.fileId || "";
+        tg.lastSyncBytes = Number(info.bytes) || 0;
+        tg.lastSyncJobs = Number(info.jobs) || 0;
+      }
+      if (!Array.isArray(tg.syncLog)) tg.syncLog = [];
+      tg.syncLog.unshift({
+        at: now, mode: mode,
+        jobs: Number(info && info.jobs) || 0,
+        bytes: Number(info && info.bytes) || 0,
+        messageId: info && info.messageId != null ? info.messageId : null
+      });
+      if (tg.syncLog.length > 10) tg.syncLog.length = 10;
+    } else {
+      tg.lastSyncStatus = "error";
+      tg.lastSyncError = String((info && info.error) || "error");
+      tg.lastSyncAttemptAt = now;
+    }
+    save();
+  }
+
+  async function tgSendBackup(mode) {
+    const tg = db.settings.telegram || {};
+    const m = (mode === "auto" || mode === "daily") ? mode : "manual";
+    const tag = m === "auto" ? "auto-save" : (m === "daily" ? "daily backup" : "backup");
     const json = backupJSON();
     const blob = new Blob([json], { type: "application/json" });
     const fd = new FormData();
     fd.append("chat_id", tg.chatId);
-    fd.append("caption", "BTech Fix backup — " + new Date().toLocaleString() + " — " + db.jobs.length + " jobs");
+    fd.append("caption", "BTech Fix backup (" + tag + ") — " + new Date().toLocaleString() + " — " + db.jobs.length + " jobs");
     fd.append("document", blob, backupFilename());
-    return tgCall("sendDocument", fd, true);
+    if (m === "auto") fd.append("disable_notification", "true");
+    try {
+      const res = await tgCall("sendDocument", fd, true);
+      const msg = (res && res.result) || {};
+      const doc = msg.document || {};
+      tgRememberSync(m, true, {
+        messageId: msg.message_id == null ? null : msg.message_id,
+        fileId: doc.file_id || "",
+        bytes: blob.size,
+        jobs: db.jobs.length
+      });
+      return res;
+    } catch (e) {
+      tgRememberSync(m, false, { error: e.message });
+      throw e;
+    }
+  }
+
+  /* Restore a backup from Telegram storage.
+     source "auto":    same device uses the saved file_id first, then recent bot updates
+     source "updates": always look through recent bot updates (forwarded backup file) */
+  async function tgRestore(mode, source) {
+    const tg = db.settings.telegram || {};
+    if (!tg.token) throw new Error("no-token");
+    const importMode = mode === "merge" ? "merge" : "replace";
+    const src = source === "updates" ? "updates" : "auto";
+    let found = null;
+
+    if (src === "auto" && tg.lastSyncFileId) {
+      try {
+        const got = await tgDownloadFile(tg.lastSyncFileId);
+        const obj = tgParseBackupText(got.text);
+        if (obj) {
+          found = {
+            obj: obj, source: "file_id", fileName: "",
+            messageId: tg.lastSyncMessageId == null ? null : tg.lastSyncMessageId,
+            date: 0
+          };
+        }
+      } catch (e) { /* stale file_id → try recent updates below */ }
+    }
+
+    if (!found) {
+      const up = await tgCall("getUpdates", { timeout: 0, limit: 100 });
+      const docs = [];
+      (Array.isArray(up.result) ? up.result : []).forEach(u => {
+        const m = u.message || u.channel_post || u.edited_message || u.edited_channel_post;
+        const dcm = m && m.document;
+        if (!dcm || !dcm.file_id) return;
+        const name = String(dcm.file_name || "");
+        const mime = String(dcm.mime_type || "");
+        if (!/\.json$/i.test(name) && mime.toLowerCase().indexOf("json") < 0) return;
+        docs.push({
+          fileId: dcm.file_id, fileName: name,
+          messageId: m.message_id == null ? null : m.message_id,
+          date: Number(m.date) || 0, updateId: Number(u.update_id) || 0
+        });
+      });
+      docs.sort((a, b) => (b.date - a.date) || (b.updateId - a.updateId));
+      for (const d of docs) {
+        try {
+          const got = await tgDownloadFile(d.fileId);
+          const obj = tgParseBackupText(got.text);
+          if (obj) { found = { obj: obj, source: "updates", fileName: d.fileName, messageId: d.messageId, date: d.date }; break; }
+        } catch (e) { /* try the next candidate file */ }
+      }
+    }
+
+    if (!found) throw new Error("tg-no-backup");
+    const res = importObject(found.obj, importMode);
+    if (!res.ok) throw new Error("tg-invalid-backup");
+    if (db.settings.telegram) {
+      db.settings.telegram.lastRestoreAt = new Date().toISOString();
+      save();
+    }
+    return {
+      ok: true, count: res.count, source: found.source,
+      fileName: found.fileName || "", messageId: found.messageId,
+      date: found.date || 0, exportedAt: found.obj.exportedAt || ""
+    };
   }
 
   /* ---------- audit ---------- */
@@ -748,7 +990,7 @@ const Store = (() => {
   }
 
   return {
-    init, save, data, settings, audit,
+    init, save, setChangeHandler, data, settings, audit,
     nextJobId, nextInvoiceNo, peekJobId,
     jobs, job, addJob, updateJob, deleteJob,
     customers, customer, addCustomer, updateCustomer, deleteCustomer,
@@ -758,7 +1000,7 @@ const Store = (() => {
     spawnClaim, claimsFor,
     matches, findParentCandidates,
     exportObject, backupJSON, backupFilename, importObject, reset,
-    tgConfigured, tgSendMessage, tgSendBackup,
+    tgConfigured, tgSendMessage, tgSendBackup, tgMe, tgDetectChat, tgRestore,
     auditLog, storageSizeKB
   };
 })();

@@ -5,7 +5,7 @@
 
 🌐 **Live site (නොමිලේ hosting + නොමිලේ HTTPS domain):** **https://ruwan2012-web.github.io/btech-fix/**
 
-> සියලු දත්ත ගබඩා වන්නේ **ඔබේ උපාංගයේ browser එකේ (localStorage + IndexedDB)** ය. අන්තර්ජාලය නැතිවත් වැඩ කරයි. දත්ත සුරැකීමට සහ උපාංග මාරු කිරීමට **JSON උපස්ථය** (Settings → Download JSON backup) භාවිත කරන්න.
+> සියලු දත්ත ගබඩා වන්නේ **ඔබේ උපාංගයේ browser එකේ (localStorage + IndexedDB)** ය. අන්තර්ජාලය නැතිවත් වැඩ කරයි. දත්ත සුරැකීමට **JSON උපස්ථය** (Settings → Download JSON backup) හෝ **Telegram Cloud Storage** (Settings → Telegram — auto-save, Save now, Restore) භාවිත කරන්න.
 
 ---
 
@@ -44,7 +44,7 @@ btech app/
 | 6 | **පණිවිඩ (WhatsApp Hub)** | Editable templates (සිංහල / English) with `{job_id} {customer} {device} {status} {amount} {warranty_expiry} {note} {fault} {shop} {phone} {hours} {address}`. `077…` → `+94 77…` normalization, 1-click `wa.me` links, sent history log. |
 | 7 | **👥 ගැනුම්කරුවන් (Customers)** | සුරැකි පාරිභෝගික database. මුලින්ම ෂොප් 7ක් සමඟ පිරී ඇත: Eworld (Wellawatta), Canocom (Rathmalana), Vision Technology (Battaramulla), Lanka Laptop House (Dehiwala), Modern Computer (Wattala), EPG Technology (Dehiwala), Laptop City (Unity Plaza). නම / දුරකථනය (local `011…` හෝ `+94…`) / ප්‍රදේශය / ID එකෙන් සෝයා, shop/individual filter, එකතු කිරීම / සංස්කරණය / මැකීම, **නව Job**, job ගණන + ගෙවූ මුදල + ණය. අලුත් පුද්ගලයෙක් Job එකකින් එන විට ස්වයංක්‍රීයව save වේ. |
 
-**සැකසුම් (Settings):** business details (නම, tagline, ලිපිනය, දුරකථනය, email, **විවෘත වේලාවන් සිංහල/English**) for printouts, defaults, language, JSON backup/restore (replace or merge; customers සමඟ), optional Telegram bot (token + chat ID + alerts + auto daily backup), optional **vendor lookup proxy URL**, erase-all.
+**සැකසුම් (Settings):** business details (නම, tagline, ලිපිනය, දුරකථනය, email, **විවෘත වේලාවන් සිංහල/English**) for printouts, defaults, language, JSON backup/restore (replace or merge; customers සමඟ), **Telegram Cloud Storage** (Bot Token, Chat ID auto-detect, auto-save, Save now, Restore, alerts, daily backup, last-save status), optional **vendor lookup proxy URL**, erase-all.
 
 ### 🏢 ව්‍යාපාරයේ තොරතුරු (අන්තර්ජාලයෙන් තහවුරු කළ)
 2026-12-21 දින Google Maps / Google Business listing එකෙන් ලබාගත් තොරතුරු පද්ධතියේ පෙරනිමි අගයන් ලෙස ඇතුළත් කර ඇත. Settings → ව්‍යාපාරයේ විස්තර වලින් ඕනෑම වේලාවක වෙනස් කරන්න පුළුවන් (මූලාශ්‍රය: `tests/web-facts.json` → `businessProfile`):
@@ -85,14 +85,31 @@ Browser data එක උපාංගයෙන් උපාංගයට ස්ව�
 2. අලුත් උපාංගයේ app open කර Settings → **Import JSON backup** → තෝරන්න.
 3. **Replace everything** = සම්පූර්ණ ප්‍රතිස්ථාපනය · **Add jobs (keep existing)** = දැනට ඇති ඒවා තබා අලුත් Job එකතු කිරීම.
 
-## 4. Telegram (අමතර — පසුව සකසන්න පුළුවන්)
+## 4. Telegram Cloud Storage (අමතර — පසුව සකසන්න පුළුවන්)
 
-1. Telegram → `@BotFather` → `/newbot` → **BOT_TOKEN** ගන්න.
-2. Private Channel එකක් හදා bot එක Admin කරන්න → channel link එකෙන් හෝ `@userinfobot` මගින් **CHAT_ID** (`-100…`) ගන්න.
-3. App → Settings → **Telegram backup & alerts** → token + chat ID දමා Save → **Test connection**.
-4. *Send status changes to Telegram* = status update වන විට alert · *Daily automatic backup* = browser open තිබියදී දිනකට වරක් JSON එක channel එකට යවයි.
+Telegram Bot API එකේම `sendDocument` / `getFile` / `getUpdates` භාවිත කරමින් ඔබේ **Private Channel එකක් (හෝ bot chat එක) Telegram storage එකක් ලෙස** පාවිච්චි කරයි. වෙනම server එකක්, database එකක් හෝ ගෙවීමක් අවශ්‍ය නැහැ.
 
-⚠️ Token එක browser එකේ localStorage හි ගබඩා වේ — පොදු/බෙදාගත් උපාංගවල නොදමන්න. `BOT_TOKEN` කිසිසේත් public code එකක ලියන්න එපා. වඩාත් ආරක්ෂිතව token සඟවන්න අවශ්‍ය නම් **Cloudflare Worker** proxy එකක් පසුව එකතු කරන්න පුළුවන්.
+### සකසන හැටි (වරක් පමණයි)
+1. Telegram → `@BotFather` → `/newbot` → ලැබෙන **Bot Token** එක copy කරන්න.
+2. Private Channel එකක් හදලා (නැත්නම් bot chat එකට `/start` යවලා) bot එක එහි **Admin** කරන්න. උපස්ථ සියල්ල එකම තැනක තියාගන්න Private Channel එකක් නිර්දේශ කරයි.
+3. Channel එකේ පණිවිඩයක් දමන්න (හෝ bot ට `/start` යවන්න).
+4. App → **Settings → Telegram Cloud Storage** → **Bot Token** දමා → **Chat ID හොයන්න** ඔබන්න. Chat ID (`-100…` හෝ ඔබේ chat id) ස්වයංක්‍රීයව පිරේ (හමු වූ chat නම toast එකේ පෙන්වයි). අවශ්‍ය නම් අතින්ද දමන්න පුළුවන්.
+5. **සුරකින්න** → **සම්බන්ධතාවය පරීක්ෂා කරන්න** → **☁️ දැන් Telegram වෙත සුරකින්න**.
+
+### දෛනික භාවිතය
+- **Auto-save:** සක්‍රීය කර Save කළ විට Job / customer / payment / settings වැනි ඕනෑම දත්ත වෙනසක් තත්පර 3ක් පමණ නිශ්ශබ්දව ඉඳලා `btech_fix_backup_*.json` file එකක් ලෙස Telegram වෙත යවයි (silent, notification නැහැ). වෙනස්කම් ගොඩක් ඉක්මනින් සිදු වුවත් upload එකක් පමණක් යයි.
+- **☁️ දැන් Telegram වෙත සුරකින්න:** ඕනෑම වේලාවක අතින් උපස්ථයක් යවයි.
+- **Restore ක්‍රමය:** `Replace everything` (සම්පූර්ණ ප්‍රතිස්ථාපනය) හෝ `Add jobs (keep existing)` (දැනට ඇති දේ තබා ඒකාබද්ධ කිරීම) තෝරන්න.
+- **☁️ Telegram වෙතින් restore කරන්න:** අන්තිම cloud save එකේ `file_id` එකෙන් backup එක ආපසු ගනී. File එක කල් ඉකුත් වී ඇත්නම් හෝ වෙනත් උපාංගයක සිටිනවා නම්, Telegram හි තිබෙන `btech_fix_backup_*.json` file එක bot chat එකට **forward** කර → **📨 Forward කළ උපස්ථය restore කරන්න** ඔබන්න (recent bot updates වලින් අලුත්ම වලංගු backup file එක හොයාගනී).
+- **Telegram status:** අවසන් cloud save වේලාව, job ගණන, file size, mode (auto / manual / daily), අවසන් උත්සාහය අසාර්ථක නම් error එක සහ අවසන් saves 3ක ඉතිහාසය Settings පිටුවේ පෙන්වයි.
+- *Send status changes to Telegram* = Job status වෙනස් වන විට alert message · *One extra backup per day* = browser open තිබියදී දිනකට වරක් අමතර උපස්ථයක්.
+
+### වැදගත් කරුණු සහ සීමා
+- **Token ආරක්ෂාව:** Bot Token එක ගබඩා වන්නේ මෙම උපාංගයේ browser localStorage හි පමණි. Download / Telegram වෙත යවන **backup JSON file එකෙන් token එක ස්වයංක්‍රීයව ඉවත් (redact)** කර ඇත. Restore කළ විට මෙම උපාංගයේ දැනට ඇති token/chat ID ආරක්ෂා වේ. පොදු/බෙදාගත් උපාංගවල token නොදමන්න; Private Channel එකක් පමණක් භාවිත කරන්න.
+- **Photos backup එකට ඇතුළත් නොවේ:** JSON එකේ jobs, customers, settings, counters, audit තිබේ; IndexedDB photos වෙනමයි.
+- **Bot API සීමා:** Bot එකකට තමන්ට ලැබෙන chat history එකක් "list" කිරීමේ method එකක් නැහැ. ඒ නිසා restore එක සඳහා (a) මෙම උපාංගයේ අවසන් upload එකේ `file_id` එක, නැත්නම් (b) bot ට ලැබී ඇති recent updates වල ඇති backup document එක භාවිත වේ. `getUpdates` history එක Telegram විසින් සීමිත කාලයකට (සාමාන්‍යයෙන් ~24 පැය) පමණක් තබා ගන්නා නිසා පැරණි backup එකක් වෙනත් උපාංගයකට restore කිරීමට එය channel එකෙන් bot chat එකට forward කරන්න. Backup file එකක් තැන්පත් කිරීම/බාගැනීම Bot API හි 20 MB සීමාව තුළ සිදු වේ (මෙම JSON උපස්ථ සාමාන්‍යයෙන් කිහිප KB පමණි).
+- **Auto-save සඳහා browser එක විවෘතව හා අන්තර්ජාලය සමඟ තිබිය යුතුය.** අන්තර්ජාලය නැති විට සිදු කරන වෙනස්කම් browser එකේ localStorage හි සුරැකේ; නැවත online වූ විට අසාර්ථක වූ auto-save එක නැවත උත්සාහ කරයි. Telegram වෙත යැවීම අසාර්ථක වුවත් දත්ත උපාංගයෙන් මැකෙන්නේ නැහැ.
+- **වඩාත් සම්පූර්ණ backup:** Telegram + දිනපතා **Download JSON backup** (Downloads folder / Google Drive) + වැදගත් photos වෙනම තැන්පත් කිරීම නිර්දේශිතයි.
 
 ## 5. දත්ත සහ Backup නීති
 
@@ -112,7 +129,7 @@ Browser data එක උපාංගයෙන් උපාංගයට ස්ව�
 
 ## 7. Hosting එකකට අලුත් version එකක් දැමීම
 
-`sw.js` තුළ `const CACHE = "btechfix-v5";` → `v6` ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
+`sw.js` තුළ `const CACHE = "btechfix-v6";` → ඊළඟ අංකය (`v7`) ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
 
 ---
 
@@ -122,6 +139,6 @@ Browser data එක උපාංගයෙන් උපාංගයට ස්ව�
 - Job IDs: `<PREFIX>-<YEAR>-<NNN>`; Warranty claims: `<PARENT>-W<n>`; Invoices: `INV-<YEAR>-<NNN>`; Customers: `CUS-<NNN>`.
 - Customers: 7 seed shops are inserted once (`settings.customersSeeded`); every intake automatically creates/links the customer (`job.customerId`). Deleting a customer never deletes their jobs (the job keeps its own customer snapshot).
 - Board knowledge base lives in `js/lookup.js` (`BOARD_KB`, `BRANDS`, `FAULTS`). Add new board numbers there as you meet them.
-- Tests: `node tests/serve.mjs 8787` → open `http://127.0.0.1:8787/index.html`, then in DevTools console: fetch `tests/e2e.js`, eval it and `await window.runE2E()` (212 checks incl. real OCR on a generated sticker image and a mocked vendor proxy).
+- Tests: `node tests/serve.mjs 8787` → open `http://127.0.0.1:8787/index.html`, then in DevTools console: fetch `tests/e2e.js`, eval it and `await window.runE2E()` (230+ checks incl. real OCR on a generated sticker image, a mocked vendor proxy, and a mocked Telegram Bot API covering auto-save, offline retry, Chat ID detection and restore).
 - Business profile: defaults (phone `+94 76 772 5492`, Dehiwala address, opening hours si/en) come from the public Google Maps listing recorded in `tests/web-facts.json`; `Store.init()` migrates untouched old placeholders once (`settings.businessInfoSeeded`). Theme colour is blue (`--brand:#1d4ed8`, `--brand-dark:#1e40af`, `theme_color:#1d4ed8`).
 - Audit log: every create / status / payment / invoice / warranty / import action is appended to `audit[]` and included in every backup.
