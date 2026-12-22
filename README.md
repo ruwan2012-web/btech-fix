@@ -147,3 +147,13 @@ Telegram Bot API එකේම `sendDocument` / `getFile` / `getUpdates` භා�
 - Tests: `node tests/serve.mjs 8787` → open `http://127.0.0.1:8787/index.html`, then in DevTools console: fetch `tests/e2e.js`, eval it and `await window.runE2E()` (230+ checks incl. real OCR on a generated sticker image, a mocked vendor proxy, and a mocked Telegram Bot API covering auto-save, offline retry, Chat ID detection, JSON + full-backup ZIP restore, and full backup upload).
 - Business profile: defaults (phone `+94 76 772 5492`, Dehiwala address, opening hours si/en) come from the public Google Maps listing recorded in `tests/web-facts.json`; `Store.init()` migrates untouched old placeholders once (`settings.businessInfoSeeded`). Theme colour is blue (`--brand:#1d4ed8`, `--brand-dark:#1e40af`, `theme_color:#1d4ed8`).
 - Audit log: every create / status / payment / invoice / warranty / import action is appended to `audit[]` and included in every backup.
+
+## 8. Login (Device-local app lock)
+
+- On first boot (no users yet) a **Setup screen** appears to create the first **Admin** account (name, username `a–z 0–9 . _ -` 3–32 chars, min 6-char password). Afterwards a login screen appears.
+- Session lives in `sessionStorage` (`btechfix.session.v1`) — survives reload, ends when you close the tab.
+- Passwords are never stored plaintext: salted **PBKDF2-HMAC-SHA256 (30,000 iterations)** pure-JS hashing works identically on `file://` and `https://`.
+- Roles: **Admin** sees Settings, backup/restore/full backup, Telegram actions, user management; **Staff** sees Dashboard/Intake/Customers/Warranty/Invoices/Messages/job pages only.
+- Guards: admin cannot delete/deactivate/demote self; at least one active Admin must remain; `importObject` replace and `reset()` keep this device's logins and never wipe them.
+- **Auto-lock**: after configurable idle minutes (default 10 min; options 0=off, 1/5/10/15/30/60) the app locks and asks to sign in again. Auto-lock setting lives in `db.security` and is preserved across restore/reset.
+- ⚠️ **Security caveat**: This is a device-local app lock only — no server-side security. It protects casual access to this device's app copy. It does not protect against someone with physical/device access who can clear browser storage.

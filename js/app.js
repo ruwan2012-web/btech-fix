@@ -12,8 +12,26 @@
     { route: "warranty", key: "nav.warranty", icon: "🛡" },
     { route: "invoices", key: "nav.invoices", icon: "🧾" },
     { route: "messages", key: "nav.messages", icon: "💬" },
-    { route: "settings", key: "nav.settings", icon: "⚙" }
+    { route: "settings", key: "nav.settings", icon: "⚙", admin: true }
   ];
+
+  /* Actions that only an Admin may run. Settings is also route-guarded, this is
+     defence in depth for handlers reached through stale DOM / keyboard shortcuts. */
+  const ADMIN_ACTIONS = {
+    "settings-save": 1, "tg-save": 1, "tg-detect": 1, "tg-test": 1, "tg-backup": 1,
+    "tg-full-backup": 1, "tg-restore": 1, "backup-export": 1, "backup-import": 1,
+    "data-reset": 1, "quick-backup": 1, "autolock-save": 1,
+    "user-new": 1, "user-edit": 1, "user-save": 1, "user-del": 1, "user-toggle": 1,
+    "user-resetpw": 1, "user-resetpw-save": 1
+  };
+  const AUTH_ERR_KEYS = {
+    "invalid": "auth.errInvalid", "inactive": "auth.errInactive",
+    "username-invalid": "auth.errUsername", "name-required": "auth.errName",
+    "password-short": "auth.errPass", "username-exists": "auth.errExists",
+    "last-admin": "auth.errLastAdmin", "self": "auth.errSelf",
+    "current-password": "auth.errCurrent"
+  };
+  function authErrText(code) { return t(AUTH_ERR_KEYS[code] || "auth.errGeneric"); }
 
   const TEMPLATE_TYPES = ["intake", "status", "ready", "invoice", "warranty", "delivered"];
 
@@ -41,7 +59,8 @@
 
   function renderNav(active) {
     const nav = $("nav");
-    nav.innerHTML = NAV.map(n =>
+    const admin = Store.isAdmin();
+    nav.innerHTML = NAV.filter(n => !n.admin || admin).map(n =>
       '<a class="tab' + (n.route === active ? " active" : "") + '" href="#/' + n.route + '">' +
       '<span>' + n.icon + '</span>' + UI.esc(t(n.key)) + '</a>').join("");
   }
@@ -50,13 +69,38 @@
     const s = Store.settings();
     $("brandName").textContent = s.shopName || "BTech Fix";
     $("brandSub").textContent = s.tagline || "";
+    if ($("authShopName")) $("authShopName").textContent = s.shopName || "BTech Fix";
+    if ($("authShopTag")) $("authShopTag").textContent = s.tagline || "";
     document.title = (s.shopName || "BTech Fix") + " — Workshop";
     document.documentElement.lang = LANG;
   }
 
+  function renderChrome() {
+    const u = Store.currentUser();
+    const admin = Store.isAdmin();
+    const qb = $("btnQuickBackup");
+    if (qb) qb.hidden = !admin;
+    const chip = $("userChip");
+    const ub = $("btnUser");
+    if (ub && u) {
+      const label = u.name || u.username;
+      if (chip) chip.textContent = label;
+      ub.title = label + " · " + t("role." + (u.role === "admin" ? "admin" : "staff"));
+    }
+    const lockBtn = $("btnLock");
+    if (lockBtn) lockBtn.title = t("acc.lock");
+  }
+
   function render() {
-    const r = currentRoute();
+    if (!Store.currentUser()) { showAuthScreen(); return; }
+    let r = currentRoute();
+    if (r.name === "settings" && !Store.isAdmin()) {
+      UI.toast(t("auth.adminOnly"), "err");
+      if (location.hash !== "#/dashboard") { location.hash = "#/dashboard"; return; }
+      r = { name: "dashboard", param: "" };
+    }
     applyBrand();
+    renderChrome();
     document.body.classList.remove("is-job");
     if (r.name === "job") {
       renderNav("");
@@ -642,17 +686,184 @@
     }
   }
 
+  /* ================= AUTH (device-local login + auto-lock) ================= */
+  let authPrefill = "";
+  let lastActivity = Date.now();
+
+  function showAuthError(msgOrCode, isCode) {
+    const msg = isCode === false ? msgOrCode : authErrText(msgOrCode);
+    const box = $("authErr");
+    if (box) { box.textContent = msg; box.hidden = false; }
+    UI.toast(msg, "err");
+  }
+
+  function renderAuth() {
+    const mode = Store.hasUsers() ? "login" : "setup";
+    applyBrand();
+    if ($("authLocalNote")) $("authLocalNote").textContent = t("auth.localOnly");
+    const body = $("authBody");
+    if (body) body.innerHTML = Views.authHTML(mode, authPrefill);
+    const focusId = mode === "setup" ? "auName" : (authPrefill ? "auPass" : "auUsername");
+    const f = $(focusId);
+    if (f) { try { f.focus(); } catch (e) { /* ignore */ } }
+  }
+
+  function showAuthScreen() {
+    const wasHidden = $("authScreen").hidden;
+    document.body.classList.add("auth-locked");
+    $("authScreen").hidden = false;
+    UI.closeModal();
+    if (wasHidden || !$("authBody").innerHTML) renderAuth();
+    else { if ($("authLocalNote")) $("authLocalNote").textContent = t("auth.localOnly"); }
+  }
+
+  function refreshAuthGate() {
+    const u = Store.currentUser();
+    if (!u) { showAuthScreen(); return; }
+    document.body.classList.remove("auth-locked");
+    $("authScreen").hidden = true;
+    $("authBody").innerHTML = "";
+    renderChrome();
+    render();
+  }
+
+  function onLoggedIn(user) {
+    lastActivity = Date.now();
+    authPrefill = "";
+    document.body.classList.remove("auth-locked");
+    $("authScreen").hidden = true;
+    $("authBody").innerHTML = "";
+    UI.toast(t("auth.loginOk", { name: user.name || user.username }), "ok");
+    if (Store.isAdmin()) settingsRefreshTelegram();
+    render();
+  }
+
+  function submitAuth() {
+    const form = $("authForm");
+    if (!form) return;
+    const mode = form.getAttribute("data-mode");
+    const username = str("auUsername");
+    const pass = ($("auPass") || {}).value || "";
+    if (mode === "setup") {
+      const name = str("auName");
+      const pass2 = ($("auPass2") || {}).value || "";
+      if (!name) { showAuthError("name-required"); return; }
+      if (!/^[a-z0-9._-]{3,32}$/.test(username.toLowerCase())) { showAuthError("username-invalid"); return; }
+      if (pass.length < 6) { showAuthError("password-short"); return; }
+      if (pass !== pass2) { showAuthError("auth.errPassMatch", false); return; }
+      const res = Store.createUser({ name: name, username: username, role: "admin", password: pass });
+      if (!res.ok) { showAuthError(res.error); return; }
+      const lg = Store.login(res.user.username, pass);
+      if (!lg.ok) { showAuthError(lg.error); return; }
+      onLoggedIn(lg.user);
+      return;
+    }
+    if (!username || !pass) { showAuthError("invalid"); return; }
+    const res = Store.login(username, pass);
+    if (!res.ok) { showAuthError(res.error); return; }
+    onLoggedIn(res.user);
+  }
+
+  function lockApp(reason) {
+    const u = Store.currentUser();
+    if (!u) { showAuthScreen(); return; }
+    authPrefill = u.username;
+    Store.lock();
+    lastActivity = Date.now();
+    document.body.classList.remove("is-job");
+    showAuthScreen();
+    UI.toast(t(reason === "auto" ? "auth.lockedToast" : "auth.lockToast"), "ok");
+  }
+
+  function logoutApp() {
+    const u = Store.currentUser();
+    authPrefill = "";
+    Store.logout();
+    lastActivity = Date.now();
+    document.body.classList.remove("is-job");
+    showAuthScreen();
+    UI.toast(t("auth.logoutToast"), "ok");
+  }
+
+  function checkIdleLock(idleOverride) {
+    if (!Store.currentUser()) return false;
+    const mins = Store.autoLockMinutes();
+    if (mins <= 0) return false;
+    const idle = idleOverride != null ? idleOverride : (Date.now() - lastActivity);
+    if (idle >= mins * 60000) { lockApp("auto"); return true; }
+    return false;
+  }
+
+  function noteActivity() {
+    if (Store.currentUser()) lastActivity = Date.now();
+  }
+
+  function startIdleWatch() {
+    ["pointerdown", "keydown", "input", "touchstart", "wheel"].forEach(function (evName) {
+      document.addEventListener(evName, noteActivity, { passive: true });
+    });
+    setInterval(function () { checkIdleLock(); }, 15000);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) checkIdleLock(); });
+    /* Small automation hook (used by tests): lets a test ask the idle checker to
+       evaluate as if the user had been idle for a given time, and re-run the gate
+       after calling Store directly. Not a security boundary. */
+    window.__btechAuth = {
+      refresh: refreshAuthGate,
+      checkIdle: function (idleMs) { return checkIdleLock(idleMs); },
+      idleMs: function () { return Date.now() - lastActivity; }
+    };
+  }
+
+  function toggleLang() {
+    LANG = LANG === "si" ? "en" : "si";
+    Store.settings().lang = LANG;
+    Store.save();
+    setLang(LANG);
+    applyBrand();
+    if (Store.currentUser()) render();
+    else renderAuth();
+  }
+
+  document.addEventListener("submit", function (ev) {
+    if (ev.target && ev.target.id === "authForm") { ev.preventDefault(); submitAuth(); }
+  });
+  window.addEventListener("btech-auth", refreshAuthGate);
+
   /* ================= GLOBAL CLICK HANDLER ================= */
   document.addEventListener("click", async function (ev) {
     const el = ev.target.closest("[data-action]");
     if (!el) return;
     const act = el.getAttribute("data-action");
     const id = el.getAttribute("data-id") || "";
+    if (!Store.currentUser()) return;
+    if (ADMIN_ACTIONS[act] && !Store.isAdmin()) { UI.toast(t("auth.adminOnly"), "err"); return; }
 
     switch (act) {
       case "go": navigate(el.getAttribute("data-href")); break;
       case "open-job": navigate("#/job/" + id); break;
       case "modal-close": UI.closeModal(); break;
+
+      case "account-open": {
+        const u = Store.currentUser();
+        if (u) UI.openModal(Views.accountModalHTML(u));
+        break;
+      }
+      case "auth-lock": lockApp("manual"); break;
+      case "auth-logout": logoutApp(); break;
+      case "pw-change-save": {
+        const u = Store.currentUser();
+        if (!u) break;
+        const cur = ($("pwCur") || {}).value || "";
+        const nw = ($("pwNew") || {}).value || "";
+        const nw2 = ($("pwNew2") || {}).value || "";
+        if (nw.length < 6) { UI.toast(t("auth.errPass"), "err"); break; }
+        if (nw !== nw2) { UI.toast(t("auth.errPassMatch"), "err"); break; }
+        const res = Store.changePassword(u.id, cur, nw);
+        if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
+        UI.closeModal();
+        UI.toast(t("auth.pwChanged"), "ok");
+        break;
+      }
 
       case "intake-save": intakeSave(el.getAttribute("data-print") === "1"); break;
 
@@ -881,6 +1092,93 @@
       }
 
       case "settings-save": settingsSave(); break;
+
+      case "autolock-save": {
+        const v = parseInt(($("sAutoLock") || {}).value, 10);
+        Store.setAutoLock(isNaN(v) ? 10 : v);
+        lastActivity = Date.now();
+        UI.toast(t("set.autoLockSaved"), "ok");
+        break;
+      }
+
+      case "user-new": UI.openModal(Views.userFormHTML(null)); break;
+      case "user-edit": {
+        const u = Store.user(id);
+        if (u) UI.openModal(Views.userFormHTML(u));
+        break;
+      }
+      case "user-save": {
+        const name = str("uName");
+        const username = str("uUsername");
+        const role = ($("uRole") || {}).value === "staff" ? "staff" : "admin";
+        if (id) {
+          const existing = Store.user(id);
+          if (!existing) break;
+          const me = Store.currentUser();
+          const isSelf = !!(me && me.id === id);
+          const patch = {
+            name: name, role: role,
+            active: $("uActive") ? !!$("uActive").checked : existing.active
+          };
+          if (!isSelf) patch.username = username;
+          const res = Store.updateUser(id, patch);
+          if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
+          UI.closeModal();
+          UI.toast(t("user.saved"), "ok");
+          render();
+        } else {
+          const pass = ($("uPass") || {}).value || "";
+          const pass2 = ($("uPass2") || {}).value || "";
+          if (pass.length < 6) { UI.toast(t("auth.errPass"), "err"); break; }
+          if (pass !== pass2) { UI.toast(t("auth.errPassMatch"), "err"); break; }
+          const res = Store.createUser({ name: name, username: username, role: role, password: pass });
+          if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
+          UI.closeModal();
+          UI.toast(t("user.saved"), "ok");
+          render();
+        }
+        break;
+      }
+      case "user-resetpw": {
+        const u = Store.user(id);
+        if (u) UI.openModal(Views.userResetPwHTML(u));
+        break;
+      }
+      case "user-resetpw-save": {
+        const u = Store.user(id);
+        if (!u) break;
+        const pass = ($("rpPass") || {}).value || "";
+        const pass2 = ($("rpPass2") || {}).value || "";
+        if (pass.length < 6) { UI.toast(t("auth.errPass"), "err"); break; }
+        if (pass !== pass2) { UI.toast(t("auth.errPassMatch"), "err"); break; }
+        const res = Store.resetPassword(id, pass);
+        if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
+        UI.closeModal();
+        UI.toast(t("auth.pwReset", { name: u.name || u.username }), "ok");
+        break;
+      }
+      case "user-toggle": {
+        const u = Store.user(id);
+        if (!u) break;
+        const makeActive = el.getAttribute("data-active") !== "1";
+        if (!makeActive && !confirm(t("user.deleteWarn") + "\n" + (u.name || u.username))) break;
+        const res = Store.updateUser(id, { active: makeActive });
+        if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
+        UI.toast(t(makeActive ? "user.toggleOn" : "user.toggleOff", { name: u.name || u.username }), "ok");
+        render();
+        break;
+      }
+      case "user-del": {
+        const u = Store.user(id);
+        if (!u) break;
+        if (!confirm(t("user.deleteWarn") + "\n" + (u.name || u.username) + " (@" + u.username + ")")) break;
+        const res = Store.deleteUser(id);
+        if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
+        UI.toast(t("user.deleted"), "ok");
+        render();
+        break;
+      }
+
       case "tg-save": tgSave(); break;
       case "tg-detect": await tgDetect(); break;
       case "tg-test": await tgTest(); break;
@@ -987,6 +1285,7 @@
     if (id === "pvJob" || id === "pvType") msgGenerate();
 
     if (id === "importFile") {
+      if (!Store.isAdmin()) { ev.target.value = ""; UI.toast(t("auth.adminOnly"), "err"); return; }
       const file = ev.target.files && ev.target.files[0];
       if (!file) return;
       const reader = new FileReader();
@@ -1031,14 +1330,17 @@
     if (ev.key === "Escape") UI.closeModal();
   });
 
-  /* language toggle */
-  $("btnLang").addEventListener("click", function () {
-    LANG = LANG === "si" ? "en" : "si";
-    Store.settings().lang = LANG;
-    Store.save();
-    setLang(LANG);
-    render();
+  /* language toggle (top bar + login screen) */
+  $("btnLang").addEventListener("click", toggleLang);
+  if ($("btnAuthLang")) $("btnAuthLang").addEventListener("click", function () {
+    if (!Store.currentUser() && $("auUsername")) authPrefill = String($("auUsername").value || authPrefill || "").trim();
+    toggleLang();
   });
+  if ($("btnUser")) $("btnUser").addEventListener("click", function () {
+    const u = Store.currentUser();
+    if (u) UI.openModal(Views.accountModalHTML(u));
+  });
+  if ($("btnLock")) $("btnLock").addEventListener("click", function () { lockApp("manual"); });
 
   /* ================= BOOT ================= */
   window.addEventListener("hashchange", render);
@@ -1048,10 +1350,12 @@
   const savedLang = Store.settings().lang;
   if (savedLang === "en") LANG = "en";
   setLang(LANG);
-
+  Store.restoreSession();
   if (!location.hash) location.hash = "#/dashboard";
-  render();
-  settingsRefreshTelegram();
+
+  startIdleWatch();
+  refreshAuthGate();
+  if (Store.currentUser() && Store.isAdmin()) settingsRefreshTelegram();
 
   /* PWA service worker (only when served over http/https) */
   if ("serviceWorker" in navigator && location.protocol.indexOf("http") === 0) {

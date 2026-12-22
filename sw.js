@@ -1,5 +1,5 @@
 /* BTech Fix — offline app shell cache */
-const CACHE = "btechfix-v7";
+const CACHE = "btechfix-v8";
 const SHELL = [
   "./",
   "./index.html",

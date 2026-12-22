@@ -664,6 +664,136 @@ const Views = (() => {
           : '<div class="empty"><div class="big">💬</div>' + esc(t("msg.logEmpty")) + '</div>'));
   }
 
+  /* ================= AUTH / ACCOUNT / USERS ================= */
+  function authHTML(mode, prefill) {
+    const errBox = '<div class="auth-err" id="authErr" role="alert" hidden></div>';
+    if (mode === "setup") {
+      return '<form id="authForm" data-mode="setup" autocomplete="off" novalidate>' +
+        '<h2 class="auth-title">' + esc(t("auth.setupTitle")) + '</h2>' +
+        '<p class="auth-sub">' + esc(t("auth.setupSub")) + '</p>' +
+        errBox +
+        field(t("auth.name"), '<input type="text" id="auName" maxlength="60" autocomplete="name">') +
+        field(t("auth.username"), '<input type="text" id="auUsername" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="admin">', t("auth.usernameHint")) +
+        field(t("auth.password"), '<input type="password" id="auPass" maxlength="128" autocomplete="new-password">', t("auth.passwordHint")) +
+        field(t("auth.password2"), '<input type="password" id="auPass2" maxlength="128" autocomplete="new-password">') +
+        '<button class="btn btn-primary btn-block auth-submit" type="submit">' + esc(t("auth.setupBtn")) + '</button>' +
+        '<div class="auth-note">' + esc(t("auth.setupNote")) + '</div>' +
+        '</form>';
+    }
+    return '<form id="authForm" data-mode="login" autocomplete="on" novalidate>' +
+      '<h2 class="auth-title">' + esc(t("auth.loginTitle")) + '</h2>' +
+      '<p class="auth-sub">' + esc(t("auth.loginSub")) + '</p>' +
+      errBox +
+      field(t("auth.username"), '<input type="text" id="auUsername" value="' + UI.attr(prefill || "") + '" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false">') +
+      field(t("auth.password"), '<input type="password" id="auPass" maxlength="128" autocomplete="current-password">') +
+      '<button class="btn btn-primary btn-block auth-submit" type="submit">' + esc(t("auth.loginBtn")) + '</button>' +
+      '<div class="auth-note">' + esc(t("auth.loginNote")) + '</div>' +
+      '</form>';
+  }
+
+  function accountModalHTML(u) {
+    const mins = Store.autoLockMinutes();
+    return UI.modalHead(t("acc.title")) +
+      '<div class="modal-body">' +
+      '<div class="account-box">' +
+        '<div class="account-avatar">' + esc(String(u.name || u.username || "?").trim().charAt(0).toUpperCase()) + '</div>' +
+        '<div style="min-width:0"><div class="account-name">' + esc(u.name || u.username) + '</div>' +
+        '<div class="small muted">@' + esc(u.username) + ' · <span class="badge ' + (u.role === "admin" ? "badge-brand" : "badge-neutral") + '">' + esc(t("role." + (u.role === "admin" ? "admin" : "staff"))) + '</span></div></div>' +
+      '</div>' +
+      '<div class="tiny muted" style="margin-top:8px">' + esc(mins ? t("acc.autoLockOn", { n: mins }) : t("acc.autoLockOff")) + '</div>' +
+      '<div class="sep"></div>' +
+      '<h4 class="sub-h">' + esc(t("acc.changePw")) + '</h4>' +
+      field(t("auth.currentPw"), '<input type="password" id="pwCur" maxlength="128" autocomplete="current-password">') +
+      field(t("auth.newPw"), '<input type="password" id="pwNew" maxlength="128" autocomplete="new-password">', t("auth.passwordHint")) +
+      field(t("auth.password2"), '<input type="password" id="pwNew2" maxlength="128" autocomplete="new-password">') +
+      '<button class="btn btn-primary" type="button" data-action="pw-change-save">' + esc(t("acc.changePwBtn")) + '</button>' +
+      '</div>' +
+      '<div class="modal-foot">' +
+      '<button class="btn" type="button" data-action="auth-lock">🔒 ' + esc(t("acc.lock")) + '</button>' +
+      '<button class="btn btn-danger" type="button" data-action="auth-logout">' + esc(t("auth.logoutBtn")) + '</button>' +
+      '</div>';
+  }
+
+  function userRowHTML(u) {
+    const me = Store.currentUser();
+    const self = !!(me && me.id === u.id);
+    const roleBadge = u.role === "admin" ? "badge-brand" : "badge-neutral";
+    return '<div class="user-row' + (u.active ? "" : " user-off") + '" data-user="' + UI.attr(u.id) + '">' +
+      '<div class="user-avatar">' + esc(String(u.name || u.username || "?").trim().charAt(0).toUpperCase()) + '</div>' +
+      '<div class="user-main">' +
+        '<div class="user-name">' + esc(u.name || u.username) + (self ? ' <span class="user-you">(' + esc(t("acc.you")) + ')</span>' : '') + '</div>' +
+        '<div class="tiny muted">@' + esc(u.username) + ' · <span class="badge ' + roleBadge + '">' + esc(t("role." + u.role)) + '</span>' +
+          (u.active ? '' : ' <span class="badge badge-danger">' + esc(t("user.inactive")) + '</span>') + '</div>' +
+        '<div class="tiny muted">' + esc(u.lastLoginAt ? t("user.lastLogin", { d: fmtDateTime(u.lastLoginAt) }) : t("user.never")) + '</div>' +
+      '</div>' +
+      '<div class="user-actions">' +
+        '<button class="btn btn-sm" type="button" data-action="user-edit" data-id="' + UI.attr(u.id) + '">' + esc(t("cust.edit")) + '</button>' +
+        '<button class="btn btn-sm" type="button" data-action="user-resetpw" data-id="' + UI.attr(u.id) + '">' + esc(t("user.resetPw")) + '</button>' +
+        (self ? '' :
+          '<button class="btn btn-sm" type="button" data-action="user-toggle" data-id="' + UI.attr(u.id) + '" data-active="' + (u.active ? "1" : "0") + '">' + esc(u.active ? t("user.disable") : t("user.enable")) + '</button>' +
+          '<button class="btn btn-sm btn-ghost" type="button" data-action="user-del" data-id="' + UI.attr(u.id) + '">✕</button>') +
+      '</div>' +
+    '</div>';
+  }
+
+  function usersCardHTML() {
+    const list = Store.users();
+    const mins = Store.autoLockMinutes();
+    const choices = (typeof AUTO_LOCK_CHOICES !== "undefined" && AUTO_LOCK_CHOICES) ? AUTO_LOCK_CHOICES : [0, 1, 5, 10, 15, 30, 60];
+    const opts = choices.map(m =>
+      '<option value="' + m + '"' + (Number(mins) === Number(m) ? ' selected' : '') + '>' +
+      esc(m === 0 ? t("set.autoLockOff") : t("set.autoLockMin", { n: m })) + '</option>').join("");
+    return card(t("set.users"),
+      '<div class="info-box">' + esc(t("set.usersHint")) + '</div>' +
+      '<div class="sep"></div>' +
+      '<div class="field-row">' +
+      field(t("set.autoLock"), '<select id="sAutoLock">' + opts + '</select>', t("set.autoLockHint")) +
+      '<div class="field"><label>&nbsp;</label><div class="row"><button class="btn btn-sm btn-primary" type="button" data-action="autolock-save">' + esc(t("c.save")) + '</button>' +
+      '<button class="btn btn-sm" type="button" data-action="user-new">＋ ' + esc(t("user.add")) + '</button></div></div>' +
+      '</div>' +
+      '<div class="sep"></div>' +
+      '<div class="user-list" id="userList">' + list.map(userRowHTML).join("") + '</div>' +
+      '<div class="tiny muted" style="margin-top:10px">' + esc(t("set.usersBackupNote")) + '</div>'
+    );
+  }
+
+  function userFormHTML(u) {
+    const me = Store.currentUser();
+    const self = !!(u && me && u.id === me.id);
+    const v = u || { name: "", username: "", role: "staff", active: true };
+    return UI.modalHead(u ? t("user.edit") : t("user.add")) +
+      '<div class="modal-body">' +
+      field(t("user.name"), '<input type="text" id="uName" maxlength="60" value="' + UI.attr(v.name || "") + '" autocomplete="off">') +
+      field(t("user.username"), '<input type="text" id="uUsername" maxlength="32" value="' + UI.attr(v.username || "") + '" autocomplete="off" autocapitalize="none" spellcheck="false"' + (self ? ' disabled' : '') + '>', t("auth.usernameHint")) +
+      '<div class="field"><label>' + esc(t("user.role")) + '</label>' +
+        '<select id="uRole"' + (self ? ' disabled' : '') + '>' +
+          '<option value="admin"' + (v.role === "admin" ? ' selected' : '') + '>' + esc(t("role.admin")) + '</option>' +
+          '<option value="staff"' + (v.role !== "admin" ? ' selected' : '') + '>' + esc(t("role.staff")) + '</option>' +
+        '</select>' +
+        '<div class="hint">' + esc(t("user.roleHint")) + '</div></div>' +
+      (u ? '<label class="check" style="margin-bottom:12px"><input type="checkbox" id="uActive"' + (v.active !== false ? ' checked' : '') + (self ? ' disabled' : '') + '> ' + esc(t("user.active")) + '</label>' : '') +
+      (u ? '' :
+        field(t("auth.password"), '<input type="password" id="uPass" maxlength="128" autocomplete="new-password">', t("auth.passwordHint")) +
+        field(t("auth.password2"), '<input type="password" id="uPass2" maxlength="128" autocomplete="new-password">')) +
+      '</div>' +
+      '<div class="modal-foot">' +
+      '<button class="btn" type="button" data-action="modal-close">' + esc(t("c.cancel")) + '</button>' +
+      '<button class="btn btn-primary" type="button" data-action="user-save" data-id="' + UI.attr(u ? u.id : "") + '">' + esc(t("c.save")) + '</button>' +
+      '</div>';
+  }
+
+  function userResetPwHTML(u) {
+    return UI.modalHead(t("user.resetPwTitle", { name: u.name || u.username })) +
+      '<div class="modal-body">' +
+      field(t("auth.newPw"), '<input type="password" id="rpPass" maxlength="128" autocomplete="new-password">', t("auth.passwordHint")) +
+      field(t("auth.password2"), '<input type="password" id="rpPass2" maxlength="128" autocomplete="new-password">') +
+      '</div>' +
+      '<div class="modal-foot">' +
+      '<button class="btn" type="button" data-action="modal-close">' + esc(t("c.cancel")) + '</button>' +
+      '<button class="btn btn-primary" type="button" data-action="user-resetpw-save" data-id="' + UI.attr(u.id) + '">' + esc(t("user.resetPwBtn")) + '</button>' +
+      '</div>';
+  }
+
   /* ================= SETTINGS ================= */
   function tgModeLabel(m) {
     const k = "set.tgMode." + (m || "manual");
@@ -733,6 +863,8 @@ const Views = (() => {
         field(t("set.checkFeeDefault"), '<input type="number" id="sCheckFee" min="0" step="0.01" value="' + (Number(s.checkFeeDefault) || 0) + '">') +
         '<div class="info-box">' + esc(t("set.storageText", { jobs: db.jobs.length, claims: claims, kb: Store.storageSizeKB() })) + '</div>',
         { foot: '<button class="btn btn-primary" data-action="settings-save">' + esc(t("c.save")) + '</button>' }) +
+
+      (Store.isAdmin() ? usersCardHTML() : '') +
 
       card(t("set.data"),
         '<div class="info-box">' + esc(t("set.backupHint")) + '</div>' +
@@ -911,6 +1043,7 @@ const Views = (() => {
     dashboard, jobListHTML, filteredJobs, intake, jobDetail,
     customers, custListHTML, customerFormHTML,
     warranty, wResultsHTML, claimsHTML, invoices, messages, settings, tgStatusHTML,
+    authHTML, accountModalHTML, usersCardHTML, userRowHTML, userFormHTML, userResetPwHTML,
     printJobCard, printInvoice, statusBadge, warrantyBadge
   };
 })();

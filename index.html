@@ -12,6 +12,23 @@
 </head>
 <body>
 
+<div id="authScreen" class="auth-screen" hidden>
+  <div class="auth-card">
+    <div class="auth-brand">
+      <div class="logo auth-logo">BT</div>
+      <div style="min-width:0">
+        <div class="auth-shop" id="authShopName">BTech Fix</div>
+        <div class="auth-tag" id="authShopTag">Laptop Chip-Level Repair</div>
+      </div>
+    </div>
+    <div id="authBody"></div>
+    <div class="auth-foot">
+      <button class="btn btn-sm btn-ghost" id="btnAuthLang" type="button">සි | EN</button>
+      <span class="tiny muted" id="authLocalNote"></span>
+    </div>
+  </div>
+</div>
+
 <header class="topbar">
   <div class="brand">
     <div class="logo">BT</div>
@@ -23,6 +40,8 @@
   <div class="top-actions">
     <button class="icon-btn" id="btnLang" type="button" title="Language">සි | EN</button>
     <button class="icon-btn" id="btnQuickBackup" type="button" title="Backup">⤓</button>
+    <button class="icon-btn user-btn" id="btnUser" type="button" title="Account">👤 <span id="userChip"></span></button>
+    <button class="icon-btn" id="btnLock" type="button" title="Lock">🔒</button>
   </div>
 </header>
 

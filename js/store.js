@@ -155,12 +155,19 @@ const DEFAULT_SETTINGS = {
   businessInfoSeeded: false
 };
 
+/* Device-local security: auto-lock idle minutes. Users live in db.users and are
+   never written into backups (see exportObject/importObject). */
+const DEFAULT_SECURITY = { autoLockMinutes: 10 };
+const AUTO_LOCK_CHOICES = [0, 1, 5, 10, 15, 30, 60];
+
 function blankDB() {
   return {
     app: "BTechFix",
     schema: 1,
     createdAt: new Date().toISOString(),
     settings: JSON.parse(JSON.stringify(DEFAULT_SETTINGS)),
+    security: JSON.parse(JSON.stringify(DEFAULT_SECURITY)),
+    users: [],
     counters: {},
     jobs: [],
     customers: [],
@@ -246,6 +253,10 @@ const Store = (() => {
     if (!Array.isArray(db.jobs)) db.jobs = [];
     if (!Array.isArray(db.customers)) db.customers = [];
     if (!Array.isArray(db.audit)) db.audit = [];
+    if (!Array.isArray(db.users)) db.users = [];
+    db.users = db.users.filter(u => u && u.id && u.username);
+    if (!db.security || typeof db.security !== "object") db.security = JSON.parse(JSON.stringify(DEFAULT_SECURITY));
+    if (typeof db.security.autoLockMinutes !== "number" || isNaN(db.security.autoLockMinutes)) db.security.autoLockMinutes = DEFAULT_SECURITY.autoLockMinutes;
     if (!db.settings.customersSeeded) {
       SEED_CUSTOMERS.forEach(c => insertCustomer({ name: c.name, area: c.area, type: "shop" }));
       db.settings.customersSeeded = true;
@@ -690,12 +701,341 @@ const Store = (() => {
     return db.jobs.filter(j => j.type === "NORMAL" && j.status === "Delivered" && matches(j, q));
   }
 
+  /* ---------- users, roles & local device lock ----------------
+     This is a device-local app lock (no server). Passwords are stored only as
+     PBKDF2-HMAC-SHA256 hashes with a random salt. The hashing code is pure JS so
+     an account created on https:// can also sign in when the app is opened from
+     file:// (where crypto.subtle is unavailable). */
+  const SESSION_KEY = "btechfix.session.v1";
+  const PW_ITER = 30000;
+  const PW_MIN = 6;
+  let sessionUser = null;
+
+  const SHA_K = new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ]);
+
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+
+  function sha256(msg) {
+    const len = msg.length;
+    const bitLen = len * 8;
+    const buf = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+    buf.set(msg);
+    buf[len] = 0x80;
+    const dv = new DataView(buf.buffer);
+    dv.setUint32(buf.length - 8, Math.floor(bitLen / 0x100000000), false);
+    dv.setUint32(buf.length - 4, bitLen >>> 0, false);
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a,
+        h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Uint32Array(64);
+    for (let off = 0; off < buf.length; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+      for (let i = 16; i < 64; i++) {
+        const x15 = w[i - 15], x2 = w[i - 2];
+        const s0 = rotr(x15, 7) ^ rotr(x15, 18) ^ (x15 >>> 3);
+        const s1 = rotr(x2, 17) ^ rotr(x2, 19) ^ (x2 >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i++) {
+        const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+        const ch = (e & f) ^ (~e & g);
+        const t1 = (h + S1 + ch + SHA_K[i] + w[i]) >>> 0;
+        const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+        const maj = (a & b) ^ (a & c) ^ (b & c);
+        const t2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+    const out = new Uint8Array(32);
+    const ov = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4, h5, h6, h7].forEach((v, i) => ov.setUint32(i * 4, v, false));
+    return out;
+  }
+
+  /* PBKDF2-HMAC-SHA256, 1 output block (32 bytes). */
+  function pbkdf2Sha256(password, salt, iterations) {
+    const pw = new TextEncoder().encode(String(password == null ? "" : password));
+    const key = pw.length > 64 ? sha256(pw) : pw;
+    const iter = Math.max(1, Number(iterations) || PW_ITER);
+    const firstIn = new Uint8Array(64 + salt.length + 4);
+    const stepIn = new Uint8Array(64 + 32);
+    const stepOut = new Uint8Array(64 + 32);
+    for (let i = 0; i < 64; i++) {
+      const b = i < key.length ? key[i] : 0;
+      firstIn[i] = b ^ 0x36;
+      stepIn[i] = b ^ 0x36;
+      stepOut[i] = b ^ 0x5c;
+    }
+    firstIn.set(salt, 64);
+    firstIn[64 + salt.length + 3] = 1;
+    const firstOut = new Uint8Array(64 + 32);
+    for (let i = 0; i < 64; i++) firstOut[i] = firstIn[i] ^ 0x6a;
+    firstOut.set(sha256(firstIn), 64);
+    let u = sha256(firstOut);
+    const t = new Uint8Array(u);
+    for (let it = 1; it < iter; it++) {
+      stepIn.set(u, 64);
+      stepOut.set(sha256(stepIn), 64);
+      u = sha256(stepOut);
+      for (let j = 0; j < 32; j++) t[j] ^= u[j];
+    }
+    return t;
+  }
+
+  function toHex(bytes) {
+    let s = "";
+    for (let i = 0; i < bytes.length; i++) s += bytes[i].toString(16).padStart(2, "0");
+    return s;
+  }
+  function fromHex(hex) {
+    const h = String(hex || "");
+    const out = new Uint8Array(h.length >> 1);
+    for (let i = 0; i < out.length; i++) out[i] = parseInt(h.substr(i * 2, 2), 16);
+    return out;
+  }
+  function randomSalt() {
+    const b = new Uint8Array(16);
+    if (typeof crypto !== "undefined" && crypto.getRandomValues) crypto.getRandomValues(b);
+    else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
+    return toHex(b);
+  }
+  function hashPassword(password, saltHex, iterations) {
+    return toHex(pbkdf2Sha256(password, fromHex(saltHex), iterations || PW_ITER));
+  }
+  function sameHash(a, b) {
+    a = String(a || ""); b = String(b || "");
+    if (!a.length || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+  }
+  function cleanUsername(v) { return String(v == null ? "" : v).trim().toLowerCase(); }
+  function validUsername(u) { return /^[a-z0-9._-]{3,32}$/.test(u); }
+  function cleanRole(v) { return v === "staff" ? "staff" : "admin"; }
+
+  function publicUser(u) {
+    if (!u) return null;
+    return {
+      id: u.id, name: u.name, username: u.username, role: cleanRole(u.role),
+      active: u.active !== false, createdAt: u.createdAt || "",
+      updatedAt: u.updatedAt || "", lastLoginAt: u.lastLoginAt || ""
+    };
+  }
+  function rawUser(id) { return (db.users || []).find(u => u.id === id) || null; }
+  function rawUserByUsername(username) {
+    const un = cleanUsername(username);
+    return (db.users || []).find(u => cleanUsername(u.username) === un) || null;
+  }
+  function users() {
+    return (db.users || []).slice().sort((a, b) => {
+      if (a.role !== b.role) return a.role === "admin" ? -1 : 1;
+      return String(a.name || a.username || "").localeCompare(String(b.name || b.username || ""));
+    }).map(publicUser);
+  }
+  function user(id) { return publicUser(rawUser(id)); }
+  function userByUsername(username) { return publicUser(rawUserByUsername(username)); }
+  function hasUsers() { return Array.isArray(db.users) && db.users.length > 0; }
+  function otherActiveAdmins(exceptId) {
+    return (db.users || []).filter(u => u.role === "admin" && u.active !== false && u.id !== exceptId);
+  }
+  function verifyPassword(u, password) {
+    if (!u || !u.salt || !u.hash) return false;
+    return sameHash(hashPassword(password, u.salt, u.iterations || PW_ITER), u.hash);
+  }
+
+  function createUser(input) {
+    const inp = input || {};
+    const name = String(inp.name || "").trim();
+    const username = cleanUsername(inp.username);
+    const role = cleanRole(inp.role);
+    const password = String(inp.password == null ? "" : inp.password);
+    if (!name) return { ok: false, error: "name-required" };
+    if (!validUsername(username)) return { ok: false, error: "username-invalid" };
+    if (rawUserByUsername(username)) return { ok: false, error: "username-exists" };
+    if (password.length < PW_MIN) return { ok: false, error: "password-short" };
+    const now = new Date().toISOString();
+    const salt = randomSalt();
+    const u = {
+      id: "u-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+      name: name.slice(0, 60), username: username, role: role, active: true,
+      salt: salt, hash: hashPassword(password, salt, PW_ITER), iterations: PW_ITER,
+      createdAt: now, updatedAt: now, lastLoginAt: ""
+    };
+    db.users.push(u);
+    audit("user.create", "User created: @" + u.username + " (" + u.role + ")" + (sessionUser ? " by @" + sessionUser.username : ""));
+    save();
+    return { ok: true, user: publicUser(u) };
+  }
+
+  function updateUser(id, patch) {
+    const u = rawUser(id);
+    if (!u) return { ok: false, error: "not-found" };
+    const p = patch || {};
+    const nextName = p.name != null ? String(p.name).trim() : u.name;
+    const nextUsername = p.username != null ? cleanUsername(p.username) : u.username;
+    const nextRole = p.role != null ? cleanRole(p.role) : u.role;
+    const nextActive = p.active != null ? !!p.active : u.active !== false;
+    if (!nextName) return { ok: false, error: "name-required" };
+    if (!validUsername(nextUsername)) return { ok: false, error: "username-invalid" };
+    const other = rawUserByUsername(nextUsername);
+    if (other && other.id !== u.id) return { ok: false, error: "username-exists" };
+    if (sessionUser && sessionUser.id === u.id) {
+      if (nextRole !== u.role) return { ok: false, error: "self" };
+      if (!nextActive) return { ok: false, error: "self" };
+    }
+    const wasActiveAdmin = u.role === "admin" && u.active !== false;
+    if (wasActiveAdmin && !(nextRole === "admin" && nextActive) && otherActiveAdmins(u.id).length === 0) {
+      return { ok: false, error: "last-admin" };
+    }
+    u.name = nextName.slice(0, 60);
+    u.username = nextUsername;
+    u.role = nextRole;
+    u.active = nextActive;
+    u.updatedAt = new Date().toISOString();
+    audit("user.update", "User updated: @" + u.username + " (" + u.role + (u.active ? "" : ", disabled") + ")");
+    if (sessionUser && sessionUser.id === u.id) sessionUser = publicUser(u);
+    save();
+    return { ok: true, user: publicUser(u) };
+  }
+
+  function deleteUser(id) {
+    const u = rawUser(id);
+    if (!u) return { ok: false, error: "not-found" };
+    if (sessionUser && sessionUser.id === u.id) return { ok: false, error: "self" };
+    if (u.role === "admin" && u.active !== false && otherActiveAdmins(u.id).length === 0) {
+      return { ok: false, error: "last-admin" };
+    }
+    db.users = db.users.filter(x => x.id !== id);
+    audit("user.delete", "User removed: @" + u.username);
+    save();
+    return { ok: true };
+  }
+
+  function resetPassword(id, newPassword) {
+    const u = rawUser(id);
+    if (!u) return { ok: false, error: "not-found" };
+    const pw = String(newPassword == null ? "" : newPassword);
+    if (pw.length < PW_MIN) return { ok: false, error: "password-short" };
+    const salt = randomSalt();
+    u.salt = salt;
+    u.hash = hashPassword(pw, salt, PW_ITER);
+    u.iterations = PW_ITER;
+    u.updatedAt = new Date().toISOString();
+    audit("user.password", "Password reset: @" + u.username + (sessionUser ? " by @" + sessionUser.username : ""));
+    save();
+    return { ok: true };
+  }
+
+  function changePassword(id, currentPassword, newPassword) {
+    const u = rawUser(id);
+    if (!u) return { ok: false, error: "not-found" };
+    if (!verifyPassword(u, currentPassword)) return { ok: false, error: "current-password" };
+    const pw = String(newPassword == null ? "" : newPassword);
+    if (pw.length < PW_MIN) return { ok: false, error: "password-short" };
+    const salt = randomSalt();
+    u.salt = salt;
+    u.hash = hashPassword(pw, salt, PW_ITER);
+    u.iterations = PW_ITER;
+    u.updatedAt = new Date().toISOString();
+    audit("user.password", "Password changed: @" + u.username);
+    save();
+    return { ok: true };
+  }
+
+  /* ---------- session (per browser tab) ---------- */
+  function clearSession() {
+    sessionUser = null;
+    try { sessionStorage.removeItem(SESSION_KEY); } catch (e) { /* ignore */ }
+  }
+  function writeSession(u) {
+    sessionUser = publicUser(u);
+    try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ userId: u.id })); } catch (e) { /* ignore */ }
+  }
+  function login(username, password) {
+    const uname = cleanUsername(username);
+    const u = rawUserByUsername(uname);
+    if (!u || !verifyPassword(u, password)) {
+      if (uname) {
+        audit("auth.fail", "Failed login: @" + uname.slice(0, 32));
+        save();
+      }
+      return { ok: false, error: "invalid" };
+    }
+    if (u.active === false) return { ok: false, error: "inactive" };
+    u.lastLoginAt = new Date().toISOString();
+    audit("auth.login", "Login: @" + u.username + " (" + cleanRole(u.role) + ")");
+    writeSession(u);
+    save();
+    return { ok: true, user: publicUser(u) };
+  }
+  function logout() {
+    if (sessionUser) {
+      audit("auth.logout", "Logout: @" + sessionUser.username);
+      save();
+    }
+    clearSession();
+  }
+  function lock() {
+    if (sessionUser) {
+      audit("auth.lock", "Locked: @" + sessionUser.username);
+      save();
+    }
+    clearSession();
+  }
+  function restoreSession() {
+    let raw = null;
+    try { raw = sessionStorage.getItem(SESSION_KEY); } catch (e) { raw = null; }
+    if (!raw) { sessionUser = null; return null; }
+    try {
+      const s = JSON.parse(raw);
+      const u = s && s.userId ? rawUser(s.userId) : null;
+      if (!u || u.active === false) { clearSession(); return null; }
+      sessionUser = publicUser(u);
+      return Object.assign({}, sessionUser);
+    } catch (e) { clearSession(); return null; }
+  }
+  /* Re-check the database on every call so disabling/removing a user (or a data
+     restore from another tab) takes effect immediately. */
+  function currentUser() {
+    if (!sessionUser) return null;
+    const raw = rawUser(sessionUser.id);
+    if (!raw || raw.active === false) { clearSession(); return null; }
+    sessionUser = publicUser(raw);
+    return Object.assign({}, sessionUser);
+  }
+  function isAdmin() { const u = currentUser(); return !!(u && u.role === "admin"); }
+
+  function autoLockMinutes() {
+    const v = db && db.security ? Number(db.security.autoLockMinutes) : DEFAULT_SECURITY.autoLockMinutes;
+    return isNaN(v) ? DEFAULT_SECURITY.autoLockMinutes : Math.max(0, Math.min(240, v));
+  }
+  function setAutoLock(minutes) {
+    const v = Math.max(0, Math.min(240, Math.round(Number(minutes) || 0)));
+    if (!db.security || typeof db.security !== "object") db.security = {};
+    db.security.autoLockMinutes = v;
+    save();
+    return v;
+  }
+
   /* ---------- backup ---------- */
   function exportObject() {
     db.settings.lastBackupAt = new Date().toISOString();
     save();
     // Deep copy so callers (and tests) hold an independent snapshot.
-    // The bot token is a device secret: never write it into a backup file.
+    // Device secrets (bot token, user accounts / password hashes) are never written
+    // into a backup file.
     const settingsCopy = JSON.parse(JSON.stringify(db.settings));
     if (settingsCopy.telegram) settingsCopy.telegram.token = "";
     return JSON.parse(JSON.stringify({
@@ -739,6 +1079,10 @@ const Store = (() => {
     }
     const fresh = deepMerge(blankDB(), src);
     fresh.settings = deepMerge(blankDB().settings, src.settings || {});
+    // User accounts and the auto-lock setting are device-local: backups never
+    // contain them, so restoring must never wipe (or replace) this device's logins.
+    fresh.users = db.users;
+    fresh.security = db.security;
     // Keep this device connected to Telegram when it already has a bot token:
     // backup files intentionally do not carry the token.
     const curTg = db.settings.telegram || {};
@@ -756,7 +1100,13 @@ const Store = (() => {
   }
 
   function reset() {
+    // "Erase all data" clears workshop data only; the device's logins and
+    // auto-lock setting stay so the signed-in admin is not locked out.
+    const keepUsers = Array.isArray(db.users) ? db.users : [];
+    const keepSecurity = db.security && typeof db.security === "object" ? db.security : JSON.parse(JSON.stringify(DEFAULT_SECURITY));
     db = blankDB();
+    db.users = keepUsers;
+    db.security = keepSecurity;
     save();
   }
 
@@ -1189,6 +1539,9 @@ const Store = (() => {
     setStatus, warrantyInfo, addDays,
     spawnClaim, claimsFor,
     matches, findParentCandidates,
+    users, user, userByUsername, hasUsers, createUser, updateUser, deleteUser,
+    resetPassword, changePassword, login, logout, lock, restoreSession, currentUser, isAdmin,
+    autoLockMinutes, setAutoLock,
     exportObject, backupJSON, backupFilename, importObject, reset,
     tgConfigured, tgSendMessage, tgSendBackup, tgSendFullBackup, tgMe, tgDetectChat, tgRestore,
     auditLog, storageSizeKB
