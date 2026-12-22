@@ -144,7 +144,7 @@ const DEFAULT_SETTINGS = {
     token: "", chatId: "", alerts: false,
     autoSave: false, autoBackup: false,
     lastSyncAt: "", lastSyncMode: "", lastSyncStatus: "", lastSyncError: "", lastSyncAttemptAt: "",
-    lastSyncMessageId: null, lastSyncFileId: "", lastSyncBytes: 0, lastSyncJobs: 0,
+    lastSyncMessageId: null, lastSyncFileId: "", lastSyncBytes: 0, lastSyncJobs: 0, lastSyncKind: "json",
     lastRestoreAt: "", syncLog: []
   },
   lookupProxy: "",
@@ -176,7 +176,7 @@ const Store = (() => {
   /* Telegram sync metadata changes on every upload; never let it count as a data change. */
   const TG_META_KEYS = [
     "lastSyncAt", "lastSyncMode", "lastSyncStatus", "lastSyncError", "lastSyncAttemptAt",
-    "lastSyncMessageId", "lastSyncFileId", "lastSyncBytes", "lastSyncJobs",
+    "lastSyncMessageId", "lastSyncFileId", "lastSyncBytes", "lastSyncJobs", "lastSyncKind",
     "lastRestoreAt", "syncLog", "lastAutoBackupDate"
   ];
 
@@ -760,6 +760,124 @@ const Store = (() => {
     save();
   }
 
+  /* ---------- full backup archive (hosting files + database, stored as ZIP) ---------- */
+  const FULL_BACKUP_FILES = [
+    "index.html", "manifest.webmanifest", "sw.js", "README.md",
+    "css/app.css", "assets/icon.svg",
+    "js/i18n.js", "js/store.js", "js/ui.js", "js/lookup.js", "js/ocr.js", "js/views.js", "js/app.js",
+    "vendor/tesseract/tesseract.min.js", "vendor/tesseract/worker.min.js",
+    "vendor/tesseract/tesseract-core-lstm.wasm.js", "vendor/tesseract/tesseract-core-simd-lstm.wasm.js",
+    "vendor/tesseract/eng.traineddata.gz"
+  ];
+  const FULL_BACKUP_OPTIONAL = ["README.md"];
+  let crcTable = null;
+
+  function crc32(bytes) {
+    if (!crcTable) {
+      crcTable = new Uint32Array(256);
+      for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+        crcTable[n] = c >>> 0;
+      }
+    }
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < bytes.length; i++) c = crcTable[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  /* Minimal ZIP writer (method 0 = stored). Telegram accepts it as a normal document
+     and any unzip tool can extract the hosting files and the database backup. */
+  function buildZip(entries, when) {
+    const enc = new TextEncoder();
+    const d = when || new Date();
+    const dosTime = ((d.getHours() & 31) << 11) | ((d.getMinutes() & 63) << 5) | ((d.getSeconds() >> 1) & 31);
+    const dosDate = (((Math.max(1980, d.getFullYear()) - 1980) & 127) << 9) | (((d.getMonth() + 1) & 15) << 5) | (d.getDate() & 31);
+    const chunks = [];
+    const central = [];
+    let offset = 0, cdSize = 0;
+    entries.forEach(entry => {
+      const name = enc.encode(entry.name);
+      const data = entry.data instanceof Uint8Array ? entry.data : enc.encode(String(entry.data || ""));
+      const crc = crc32(data);
+      const local = new Uint8Array(30 + name.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+      lv.setUint16(8, 0, true); lv.setUint16(10, dosTime, true); lv.setUint16(12, dosDate, true);
+      lv.setUint32(14, crc, true); lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true);
+      lv.setUint16(26, name.length, true); lv.setUint16(28, 0, true);
+      local.set(name, 30);
+      chunks.push(local, data);
+      const cd = new Uint8Array(46 + name.length);
+      const cv = new DataView(cd.buffer);
+      cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true); cv.setUint16(10, 0, true); cv.setUint16(12, dosTime, true);
+      cv.setUint16(14, dosDate, true); cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true); cv.setUint16(28, name.length, true);
+      cv.setUint32(42, offset, true);
+      cd.set(name, 46);
+      central.push(cd);
+      cdSize += cd.length;
+      offset += local.length + data.length;
+    });
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true); ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+    return new Blob(chunks.concat(central, [eocd]), { type: "application/zip" });
+  }
+
+  /* Read one file out of a ZIP backup. Stored entries (our writer) work everywhere;
+     deflated entries are supported when the browser has DecompressionStream. */
+  async function zipExtractAsync(bytes, test) {
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let eocd = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) return null;
+    const count = dv.getUint16(eocd + 10, true);
+    let p = dv.getUint32(eocd + 16, true);
+    const dec = new TextDecoder();
+    for (let n = 0; n < count; n++) {
+      if (p + 46 > bytes.length || dv.getUint32(p, true) !== 0x02014b50) return null;
+      const method = dv.getUint16(p + 10, true);
+      const compSize = dv.getUint32(p + 20, true);
+      const nameLen = dv.getUint16(p + 28, true);
+      const extraLen = dv.getUint16(p + 30, true);
+      const commentLen = dv.getUint16(p + 32, true);
+      const localOff = dv.getUint32(p + 42, true);
+      const name = dec.decode(bytes.subarray(p + 46, p + 46 + nameLen));
+      if (test(name)) {
+        if (localOff + 30 > bytes.length || dv.getUint32(localOff, true) !== 0x04034b50) return null;
+        const lnLen = dv.getUint16(localOff + 26, true);
+        const leLen = dv.getUint16(localOff + 28, true);
+        const start = localOff + 30 + lnLen + leLen;
+        const raw = bytes.subarray(start, start + compSize);
+        if (method === 0) return raw.slice();
+        if (method === 8 && typeof DecompressionStream !== "undefined") {
+          const ds = new DecompressionStream("deflate-raw");
+          const stream = new Blob([raw]).stream().pipeThrough(ds);
+          return new Uint8Array(await new Response(stream).arrayBuffer());
+        }
+        return null;
+      }
+      p += 46 + nameLen + extraLen + commentLen;
+    }
+    return null;
+  }
+
+  function fullBackupStamp() {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes());
+  }
+
+  function hostingBaseURL() {
+    return location.href.split("#")[0].split("?")[0];
+  }
+
   /* ---------- telegram cloud storage (Bot API) ---------- */
   function tgConfigured() {
     const tg = db.settings.telegram || {};
@@ -778,14 +896,14 @@ const Store = (() => {
     }
   }
 
-  async function tgCall(method, payload, isForm, tokenOverride) {
+  async function tgCall(method, payload, isForm, tokenOverride, timeoutMs) {
     const tg = db.settings.telegram || {};
     const token = String(tokenOverride || tg.token || "").trim();
     if (!token) throw new Error("no-token");
     const url = "https://api.telegram.org/bot" + token + "/" + method;
     const res = await tgFetch(url, isForm
       ? { method: "POST", body: payload }
-      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload || {}) }, 25000);
+      : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload || {}) }, timeoutMs || 25000);
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.ok === false) throw new Error((json && json.description) || ("HTTP " + res.status));
     return json;
@@ -845,15 +963,30 @@ const Store = (() => {
     return obj;
   }
 
+  /* A Telegram backup document can be a plain JSON backup or a full-backup ZIP
+     (which carries database/btech_fix_backup_*.json next to the hosting files). */
+  async function tgParseBackupBytes(bytes) {
+    if (!bytes || !bytes.length) return null;
+    if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b) {
+      const dbBytes = await zipExtractAsync(bytes, name =>
+        /(^|\/)database\/btech_fix_backup_[^/]*\.json$/i.test(name) ||
+        /(^|\/)btech_fix_backup_[^/]*\.json$/i.test(name));
+      if (!dbBytes) return null;
+      return tgParseBackupText(new TextDecoder().decode(dbBytes));
+    }
+    return tgParseBackupText(new TextDecoder().decode(bytes));
+  }
+
   async function tgDownloadFile(fileId) {
     const tg = db.settings.telegram || {};
     if (!tg.token) throw new Error("no-token");
     const info = await tgCall("getFile", { file_id: fileId });
     const f = (info && info.result) || {};
     if (!f.file_path) throw new Error("tg-no-file");
-    const res = await tgFetch("https://api.telegram.org/file/bot" + tg.token + "/" + f.file_path, { method: "GET" }, 30000);
+    const res = await tgFetch("https://api.telegram.org/file/bot" + tg.token + "/" + f.file_path, { method: "GET" }, 120000);
     if (!res.ok) throw new Error("HTTP " + res.status);
-    return { text: await res.text(), filePath: f.file_path, size: Number(f.file_size) || 0 };
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    return { bytes: bytes, filePath: f.file_path, size: bytes.length };
   }
 
   function tgRememberSync(mode, ok, info) {
@@ -865,6 +998,7 @@ const Store = (() => {
       tg.lastSyncMode = mode;
       tg.lastSyncStatus = "ok";
       tg.lastSyncError = "";
+      tg.lastSyncKind = (info && info.kind) || "json";
       if (info) {
         tg.lastSyncMessageId = info.messageId == null ? null : info.messageId;
         tg.lastSyncFileId = info.fileId || "";
@@ -873,7 +1007,7 @@ const Store = (() => {
       }
       if (!Array.isArray(tg.syncLog)) tg.syncLog = [];
       tg.syncLog.unshift({
-        at: now, mode: mode,
+        at: now, mode: mode, kind: tg.lastSyncKind,
         jobs: Number(info && info.jobs) || 0,
         bytes: Number(info && info.bytes) || 0,
         messageId: info && info.messageId != null ? info.messageId : null
@@ -906,11 +1040,63 @@ const Store = (() => {
         messageId: msg.message_id == null ? null : msg.message_id,
         fileId: doc.file_id || "",
         bytes: blob.size,
-        jobs: db.jobs.length
+        jobs: db.jobs.length,
+        kind: "json"
       });
       return res;
     } catch (e) {
       tgRememberSync(m, false, { error: e.message });
+      throw e;
+    }
+  }
+
+  /* Full backup: hosting files + database inside one .zip, uploaded to the same
+     Telegram channel. The database part is also restorable from Telegram. */
+  async function tgSendFullBackup() {
+    const tg = db.settings.telegram || {};
+    if (!tg.token || !tg.chatId) throw new Error("no-token");
+    if (!/^https?:$/.test(location.protocol)) throw new Error("tg-full-needs-http");
+    const base = hostingBaseURL();
+    const dbName = backupFilename();
+    const dbJson = backupJSON();
+    const enc = new TextEncoder();
+    const entries = [];
+    for (const name of FULL_BACKUP_FILES) {
+      let res;
+      try {
+        res = await fetch(new URL(name, base).href, { cache: "no-store" });
+      } catch (e) {
+        if (FULL_BACKUP_OPTIONAL.indexOf(name) >= 0) continue;
+        throw new Error("tg-full-fetch:" + name);
+      }
+      if (!res || !res.ok) {
+        if (FULL_BACKUP_OPTIONAL.indexOf(name) >= 0) continue;
+        throw new Error("tg-full-fetch:" + name);
+      }
+      entries.push({ name: name, data: new Uint8Array(await res.arrayBuffer()) });
+    }
+    entries.push({ name: ".nojekyll", data: new Uint8Array(0) });
+    entries.push({ name: "database/" + dbName, data: enc.encode(dbJson) });
+    const zipBlob = buildZip(entries, new Date());
+    const zipName = "btechfix_full_backup_" + fullBackupStamp() + ".zip";
+    const fd = new FormData();
+    fd.append("chat_id", tg.chatId);
+    fd.append("caption", "BTech Fix FULL backup (hosting + DB) — " + new Date().toLocaleString() + " — " + db.jobs.length + " jobs");
+    fd.append("document", zipBlob, zipName);
+    try {
+      const res = await tgCall("sendDocument", fd, true, null, 120000);
+      const msg = (res && res.result) || {};
+      const doc = msg.document || {};
+      tgRememberSync("full", true, {
+        messageId: msg.message_id == null ? null : msg.message_id,
+        fileId: doc.file_id || "",
+        bytes: zipBlob.size,
+        jobs: db.jobs.length,
+        kind: "zip"
+      });
+      return res;
+    } catch (e) {
+      tgRememberSync("full", false, { error: e.message });
       throw e;
     }
   }
@@ -928,10 +1114,11 @@ const Store = (() => {
     if (src === "auto" && tg.lastSyncFileId) {
       try {
         const got = await tgDownloadFile(tg.lastSyncFileId);
-        const obj = tgParseBackupText(got.text);
+        const obj = await tgParseBackupBytes(got.bytes);
         if (obj) {
           found = {
             obj: obj, source: "file_id", fileName: "",
+            fileKind: tg.lastSyncKind || "json",
             messageId: tg.lastSyncMessageId == null ? null : tg.lastSyncMessageId,
             date: 0
           };
@@ -947,10 +1134,12 @@ const Store = (() => {
         const dcm = m && m.document;
         if (!dcm || !dcm.file_id) return;
         const name = String(dcm.file_name || "");
-        const mime = String(dcm.mime_type || "");
-        if (!/\.json$/i.test(name) && mime.toLowerCase().indexOf("json") < 0) return;
+        const mime = String(dcm.mime_type || "").toLowerCase();
+        const isJson = /\.json$/i.test(name) || mime.indexOf("json") >= 0;
+        const isZip = /\.zip$/i.test(name) || mime.indexOf("zip") >= 0;
+        if (!isJson && !isZip) return;
         docs.push({
-          fileId: dcm.file_id, fileName: name,
+          fileId: dcm.file_id, fileName: name, fileKind: isZip ? "zip" : "json",
           messageId: m.message_id == null ? null : m.message_id,
           date: Number(m.date) || 0, updateId: Number(u.update_id) || 0
         });
@@ -959,8 +1148,8 @@ const Store = (() => {
       for (const d of docs) {
         try {
           const got = await tgDownloadFile(d.fileId);
-          const obj = tgParseBackupText(got.text);
-          if (obj) { found = { obj: obj, source: "updates", fileName: d.fileName, messageId: d.messageId, date: d.date }; break; }
+          const obj = await tgParseBackupBytes(got.bytes);
+          if (obj) { found = { obj: obj, source: "updates", fileName: d.fileName, fileKind: d.fileKind, messageId: d.messageId, date: d.date }; break; }
         } catch (e) { /* try the next candidate file */ }
       }
     }
@@ -974,7 +1163,8 @@ const Store = (() => {
     }
     return {
       ok: true, count: res.count, source: found.source,
-      fileName: found.fileName || "", messageId: found.messageId,
+      fileName: found.fileName || "", fileKind: found.fileKind || "json",
+      messageId: found.messageId,
       date: found.date || 0, exportedAt: found.obj.exportedAt || ""
     };
   }
@@ -1000,7 +1190,7 @@ const Store = (() => {
     spawnClaim, claimsFor,
     matches, findParentCandidates,
     exportObject, backupJSON, backupFilename, importObject, reset,
-    tgConfigured, tgSendMessage, tgSendBackup, tgMe, tgDetectChat, tgRestore,
+    tgConfigured, tgSendMessage, tgSendBackup, tgSendFullBackup, tgMe, tgDetectChat, tgRestore,
     auditLog, storageSizeKB
   };
 })();

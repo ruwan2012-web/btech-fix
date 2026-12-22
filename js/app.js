@@ -540,6 +540,23 @@
     }
   }
 
+  async function tgFullBackup() {
+    if (!Store.tgConfigured()) { UI.toast(t("toast.noTg"), "err"); return; }
+    if (!/^https?:$/.test(location.protocol)) { UI.toast(t("toast.fullNeedsHttp"), "err"); return; }
+    const btn = document.querySelector('[data-action="tg-full-backup"]');
+    if (btn) { btn.disabled = true; btn.dataset.busy = "1"; }
+    try {
+      UI.toast(t("set.fullBackupWait"), "info");
+      await Store.tgSendFullBackup();
+      UI.toast(t("toast.fullBackupSent"), "ok");
+    } catch (e) {
+      UI.toast(t("toast.fullBackupFail") + ": " + ((e && e.message) || e), "err");
+    } finally {
+      if (btn) { btn.disabled = false; delete btn.dataset.busy; }
+      if (currentRoute().name === "settings") render();
+    }
+  }
+
   async function tgRestore(source) {
     if (!Store.tgConfigured()) { UI.toast(t("toast.noTg"), "err"); return; }
     const mode = ($("tgRestoreMode") || {}).value === "merge" ? "merge" : "replace";
@@ -868,6 +885,7 @@
       case "tg-detect": await tgDetect(); break;
       case "tg-test": await tgTest(); break;
       case "tg-backup": await tgBackup(); break;
+      case "tg-full-backup": await tgFullBackup(); break;
       case "tg-restore": await tgRestore(el.getAttribute("data-source") || "auto"); break;
 
       case "backup-export": {

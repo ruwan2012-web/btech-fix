@@ -693,7 +693,7 @@ const Views = (() => {
     const log = Array.isArray(tg.syncLog) ? tg.syncLog.slice(0, 3) : [];
     if (log.length) {
       lines.push('<div class="tiny muted" style="margin-top:8px">' + esc(t("set.tgHistory")) + ':</div>' +
-        log.map(x => '<div class="tiny muted">• ' + esc(fmtDateTime(x.at) + " — " + (Number(x.jobs) || 0) + " jobs · " + tgModeLabel(x.mode)) + '</div>').join(""));
+        log.map(x => '<div class="tiny muted">• ' + esc(fmtDateTime(x.at) + " — " + (Number(x.jobs) || 0) + " jobs · " + tgModeLabel(x.mode) + (x.kind === "zip" ? " ZIP" : "")) + '</div>').join(""));
     }
     return '<div id="tgCloudStatus">' + lines.join("") + '</div>';
   }
@@ -764,6 +764,7 @@ const Views = (() => {
         '<label class="check" style="margin-bottom:8px"><input type="checkbox" id="sTgAuto"' + (tg.autoBackup ? " checked" : "") + '> ' + esc(t("set.autoBackup")) + '</label>' +
         '<div class="sep"></div>' +
         tgStatusHTML(s) +
+        '<div class="tiny muted" style="margin-top:8px">' + esc(t("set.fullBackupHint")) + '</div>' +
         '<div class="sep"></div>' +
         field(t("set.tgRestoreMode"), '<select id="tgRestoreMode">' +
           '<option value="replace">' + esc(t("set.importReplace")) + '</option>' +
@@ -779,6 +780,7 @@ const Views = (() => {
             '<button class="btn btn-primary" data-action="tg-save">' + esc(t("c.save")) + '</button>' +
             '<button class="btn" data-action="tg-test">' + esc(t("set.test")) + '</button>' +
             '<button class="btn" data-action="tg-backup">☁️ ' + esc(t("set.sendBackup")) + '</button>' +
+            '<button class="btn" data-action="tg-full-backup" title="' + UI.attr(t("set.fullBackupHint")) + '">📦 ' + esc(t("set.fullBackup")) + '</button>' +
             '</div>'
         }) +
 
