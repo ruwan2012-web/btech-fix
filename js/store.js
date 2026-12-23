@@ -708,7 +708,7 @@ const Store = (() => {
      file:// (where crypto.subtle is unavailable). */
   const SESSION_KEY = "btechfix.session.v1";
   const PW_ITER = 30000;
-  const PW_MIN = 6;
+  const PW_MIN = 4;
   let sessionUser = null;
 
   const SHA_K = new Uint32Array([

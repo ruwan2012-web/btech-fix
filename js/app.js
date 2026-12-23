@@ -749,7 +749,7 @@
       const pass2 = ($("auPass2") || {}).value || "";
       if (!name) { showAuthError("name-required"); return; }
       if (!/^[a-z0-9._-]{3,32}$/.test(username.toLowerCase())) { showAuthError("username-invalid"); return; }
-      if (pass.length < 6) { showAuthError("password-short"); return; }
+      if (pass.length < 4) { showAuthError("password-short"); return; }
       if (pass !== pass2) { showAuthError("auth.errPassMatch", false); return; }
       const res = Store.createUser({ name: name, username: username, role: "admin", password: pass });
       if (!res.ok) { showAuthError(res.error); return; }
@@ -856,7 +856,7 @@
         const cur = ($("pwCur") || {}).value || "";
         const nw = ($("pwNew") || {}).value || "";
         const nw2 = ($("pwNew2") || {}).value || "";
-        if (nw.length < 6) { UI.toast(t("auth.errPass"), "err"); break; }
+        if (nw.length < 4) { UI.toast(t("auth.errPass"), "err"); break; }
         if (nw !== nw2) { UI.toast(t("auth.errPassMatch"), "err"); break; }
         const res = Store.changePassword(u.id, cur, nw);
         if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
@@ -1129,7 +1129,7 @@
         } else {
           const pass = ($("uPass") || {}).value || "";
           const pass2 = ($("uPass2") || {}).value || "";
-          if (pass.length < 6) { UI.toast(t("auth.errPass"), "err"); break; }
+          if (pass.length < 4) { UI.toast(t("auth.errPass"), "err"); break; }
           if (pass !== pass2) { UI.toast(t("auth.errPassMatch"), "err"); break; }
           const res = Store.createUser({ name: name, username: username, role: role, password: pass });
           if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }
@@ -1149,7 +1149,7 @@
         if (!u) break;
         const pass = ($("rpPass") || {}).value || "";
         const pass2 = ($("rpPass2") || {}).value || "";
-        if (pass.length < 6) { UI.toast(t("auth.errPass"), "err"); break; }
+        if (pass.length < 4) { UI.toast(t("auth.errPass"), "err"); break; }
         if (pass !== pass2) { UI.toast(t("auth.errPassMatch"), "err"); break; }
         const res = Store.resetPassword(id, pass);
         if (!res.ok) { UI.toast(authErrText(res.error), "err"); break; }

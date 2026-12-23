@@ -134,7 +134,7 @@ Telegram Bot API එකේම `sendDocument` / `getFile` / `getUpdates` භා�
 
 ## 7. Hosting එකකට අලුත් version එකක් දැමීම
 
-`sw.js` තුළ `const CACHE = "btechfix-v7";` → ඊළඟ අංකය (`v8`) ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
+`sw.js` තුළ `const CACHE = "btechfix-v9";` → ඊළඟ අංකය (`v10`) ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
 
 ---
 
@@ -150,7 +150,7 @@ Telegram Bot API එකේම `sendDocument` / `getFile` / `getUpdates` භා�
 
 ## 8. Login (Device-local app lock)
 
-- On first boot (no users yet) a **Setup screen** appears to create the first **Admin** account (name, username `a–z 0–9 . _ -` 3–32 chars, min 6-char password). Afterwards a login screen appears.
+- On first boot (no users yet) a **Setup screen** appears to create the first **Admin** account (name, username `a–z 0–9 . _ -` 3–32 chars, min 4-char password). Afterwards a login screen appears.
 - Session lives in `sessionStorage` (`btechfix.session.v1`) — survives reload, ends when you close the tab.
 - Passwords are never stored plaintext: salted **PBKDF2-HMAC-SHA256 (30,000 iterations)** pure-JS hashing works identically on `file://` and `https://`.
 - Roles: **Admin** sees Settings, backup/restore/full backup, Telegram actions, user management; **Staff** sees Dashboard/Intake/Customers/Warranty/Invoices/Messages/job pages only.
