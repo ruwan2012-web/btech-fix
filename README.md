@@ -14,9 +14,9 @@
 ```text
 btech app/
 ├─ index.html               ← app එකේ ඇතුල් වීම (double-click කළත් වැඩ කරයි)
-├─ manifest.webmanifest     ← PWA (Add to Home Screen)
-├─ sw.js                    ← offline app-shell cache (hosting එකේදී)
-├─ assets/icon.svg          ← app icon
+├─ manifest.webmanifest     ← PWA (Add to Home Screen — PNG 192/512 + SVG maskable icons)
+├─ sw.js                    ← offline app-shell cache (hosting එකේදී; OCR vendor files ද precache වේ)
+├─ assets/                  ← icon.svg · icon-192.png · icon-512.png · apple-touch-icon.png
 ├─ css/app.css              ← styles + print (A5) layouts
 ├─ js/
 │  ├─ i18n.js               ← සිංහල / English පද සහ WhatsApp පෙරනිමි ටෙම්ප්ලේට්
@@ -30,7 +30,7 @@ btech app/
 └─ tests/                   ← browser E2E suite (runE2E), local test server, web-facts.json
 ```
 
-> **වැදගත්:** OCR (ඡායාරූපයෙන් Serial කියවීම) සහ කැමරාව සඳහා app එක `http://` හෝ `https://` හරහා විවෘත විය යුතුය (උදා: Cloudflare Pages / GitHub Pages — නොමිලේ). `index.html` එක double-click කර `file://` වලින් විවෘත කළ විට **අනෙක් සියලු දේ වැඩ කරයි**; OCR ස්කෑන් කිරීම පමණක් අක්‍රීය වී පැහැදිලි පණිවිඩයක් පෙන්වයි. එවිට Serial එක අතින් ලියා 🔎 lookup බොත්තම භාවිත කරන්න.
+> **වැදගත්:** OCR (ඡායාරූපයෙන් Serial කියවීම) සහ කැමරාව සඳහා app එක `http://` හෝ `https://` හරහා විවෘත විය යුතුය (උදා: Cloudflare Pages / GitHub Pages — නොමිලේ). `index.html` එක double-click කර `file://` වලින් විවෘත කළ විට **අනෙක් සියලු දේ වැඩ කරයි**; OCR ස්කෑන් කිරීම පමණක් අක්‍රීය වී පැහැදිලි පණිවිඩයක් පෙන්වයි. එවිට Serial එක අතින් ලියා 🔎 lookup බොත්තම භාවිත කරන්න. `http(s)://` හරහා එක්වරක් විවෘත කළ පසු OCR engine එක (`vendor/tesseract/` ~10 MB) service worker cache එකට precache වන නිසා **අන්තර්ජාලය නැතිවත් OCR වැඩ කරයි**.
 
 ## 2. Modules (Modules 1–7)
 
@@ -134,7 +134,7 @@ Telegram Bot API එකේම `sendDocument` / `getFile` / `getUpdates` භා�
 
 ## 7. Hosting එකකට අලුත් version එකක් දැමීම
 
-`sw.js` තුළ `const CACHE = "btechfix-v9";` → ඊළඟ අංකය (`v10`) ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
+`sw.js` තුළ `const CACHE = "btechfix-v10";` → ඊළඟ අංකය (`v11`) ලෙස වැඩි කර, commit කර push කරන්න (`git push origin main`). නැත්නම් browser එක පරණ cached ෆයිල් පෙන්විය හැක. Live site එකට යවන ෆෝල්ඩරය: `btech-fix` repo එකේ `main` branch එක (`index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `assets/`, `css/`, `js/`, `vendor/`; `tests/` අවශ්‍ය නැහැ).
 
 ---
 
@@ -144,15 +144,16 @@ Telegram Bot API එකේම `sendDocument` / `getFile` / `getUpdates` භා�
 - Job IDs: `<PREFIX>-<YEAR>-<NNN>`; Warranty claims: `<PARENT>-W<n>`; Invoices: `INV-<YEAR>-<NNN>`; Customers: `CUS-<NNN>`.
 - Customers: 7 seed shops are inserted once (`settings.customersSeeded`); every intake automatically creates/links the customer (`job.customerId`). Deleting a customer never deletes their jobs (the job keeps its own customer snapshot).
 - Board knowledge base lives in `js/lookup.js` (`BOARD_KB`, `BRANDS`, `FAULTS`). Add new board numbers there as you meet them.
-- Tests: `node tests/serve.mjs 8787` → open `http://127.0.0.1:8787/index.html`, then in DevTools console: fetch `tests/e2e.js`, eval it and `await window.runE2E()` (230+ checks incl. real OCR on a generated sticker image, a mocked vendor proxy, and a mocked Telegram Bot API covering auto-save, offline retry, Chat ID detection, JSON + full-backup ZIP restore, and full backup upload).
+- Tests: `node tests/serve.mjs 8787` → open `http://127.0.0.1:8787/index.html`, then in DevTools console: fetch `tests/e2e.js`, eval it and `await window.runE2E()` (311 checks incl. real OCR on a generated sticker image, a mocked vendor proxy, and a mocked Telegram Bot API covering auto-save, offline retry, Chat ID detection, JSON + full-backup ZIP restore, and full backup upload). Run it with only one local app tab open: the suite deliberately triggers cross-tab storage sync and save-failure checks.
 - Business profile: defaults (phone `+94 76 772 5492`, Dehiwala address, opening hours si/en) come from the public Google Maps listing recorded in `tests/web-facts.json`; `Store.init()` migrates untouched old placeholders once (`settings.businessInfoSeeded`). Theme colour is blue (`--brand:#1d4ed8`, `--brand-dark:#1e40af`, `theme_color:#1d4ed8`).
 - Audit log: every create / status / payment / invoice / warranty / import action is appended to `audit[]` and included in every backup.
+- **v10 hardening:** imports rebuild jobs/customers from a known schema (backups can never inject users, Telegram tokens or negative counters into this device); a corrupt local DB keeps a raw copy at `btechfix.db.v1.corrupt` and boots a fresh database with a notice; final statuses are locked and re-saving the same status never re-stamps delivery/warranty/invoice; warranty claims require a delivered parent with a valid warranty, block duplicate open claims and follow keep/reset rules safely; overpayments are tracked separately (`overpaid`) with `paid` capped at the total; editing a customer updates their linked jobs; other tabs' writes reload via the `storage` event without writing back; failed saves show a toast; Telegram backup downloads are capped at 50 MB; PNG 192/512/maskable + Apple touch icons are included and OCR vendor files are precached by the service worker for offline use.
 
 ## 8. Login (Device-local app lock)
 
 - On first boot (no users yet) a **Setup screen** appears to create the first **Admin** account (name, username `a–z 0–9 . _ -` 3–32 chars, min 4-char password). Afterwards a login screen appears.
 - Session lives in `sessionStorage` (`btechfix.session.v1`) — survives reload, ends when you close the tab.
-- Passwords are never stored plaintext: salted **PBKDF2-HMAC-SHA256 (30,000 iterations)** pure-JS hashing works identically on `file://` and `https://`.
+- Passwords are never stored plaintext: salted **PBKDF2-HMAC-SHA256 (100,000 iterations)** pure-JS hashing works identically on `file://` and `https://`. පැරණි 30,000-iteration hashes සාර්ථක login එකකදී ස්වයංක්‍රීයව 100,000 ට upgrade වේ.
 - Roles: **Admin** sees Settings, backup/restore/full backup, Telegram actions, user management; **Staff** sees Dashboard/Intake/Customers/Warranty/Invoices/Messages/job pages only.
 - Guards: admin cannot delete/deactivate/demote self; at least one active Admin must remain; `importObject` replace and `reset()` keep this device's logins and never wipe them.
 - **Auto-lock**: after configurable idle minutes (default 10 min; options 0=off, 1/5/10/15/30/60) the app locks and asks to sign in again. Auto-lock setting lives in `db.security` and is preserved across restore/reset.

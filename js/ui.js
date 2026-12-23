@@ -8,6 +8,13 @@ const UI = (() => {
       .replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
+  /* Translate a dynamic key (e.g. "pay." + method) and fall back to the raw
+     value when the key is unknown — t() alone returns the key itself. */
+  function labelOr(key, fallback) {
+    const s = t(key);
+    return s === key ? String(fallback == null ? "" : fallback) : s;
+  }
+
   function attr(v) { return esc(v).replace(/\n/g, "&#10;"); }
 
   function money(n) {
@@ -105,7 +112,9 @@ const UI = (() => {
 
   function renderTemplate(tpl, j, type, lang) {
     const vars = templateVars(j, lang || LANG);
-    if (type === "ready") vars.amount = money(Store.totals(j).balance > 0 ? Store.totals(j).balance : Store.totals(j).total);
+    // "Ready for collection" always quotes what is still due: a fully paid job
+    // shows Rs. 0.00, never the old total.
+    if (type === "ready") vars.amount = money(Store.totals(j).balance);
     return String(tpl || "").replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : m));
   }
 
@@ -229,7 +238,7 @@ const UI = (() => {
   }
 
   return {
-    esc, attr, money, round2, pad, fmtDate, fmtDateTime, todayInput,
+    esc, attr, labelOr, money, round2, pad, fmtDate, fmtDateTime, todayInput,
     normalizePhone, prettyPhone, waLink, deviceLabel, businessHours,
     templateVars, renderTemplate, getTemplate, buildMessage, logWhatsApp, openWhatsApp,
     toast, openModal, closeModal, modalHead, copyText, download,

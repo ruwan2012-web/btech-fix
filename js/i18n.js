@@ -29,6 +29,7 @@ const I18N = {
     "c.discount": "වට්ටම",
     "c.balance": "ඉතිරි මුදල",
     "c.paid": "ගෙවා ඇත",
+    "c.overpaid": "අධික ලෙස ගෙවා ඇත",
     "c.status": "තත්ත්වය",
     "c.actions": "ක්‍රියා",
     "c.date": "දිනය",
@@ -201,6 +202,8 @@ const I18N = {
     "job.covered": "ආවරණයයි (එකම දෝෂය)",
     "job.coveredHint": "බිල්පත රු. 0.00 — 'WARRANTY CLAIM SETTLED' ලෙස රිසිට්පත",
     "job.paidCoverage": "ගෙවිය යුතු (අලුත් හානිය)",
+    "job.paidCoverageHint": "අලුත් හානියක් — සාමාන්‍ය ගාස්තු අය කෙරේ",
+    "job.statusBlocked": "එම තත්ත්ව වෙනසට ඉඩ නැහැ (පසුපසට හෝ අවසන් කළ Job එකක් වෙනස් කළ නොහැක)",
     "job.policy": "වොරන්ටි ප්‍රතිපත්තිය",
     "job.policyKeep": "මුල් කල් ඉකුත් වීමේ දිනය තබන්න",
     "job.policyReset": "අවසන් කළ දිනයේ සිට නැවත ගණන් කරන්න",
@@ -230,6 +233,8 @@ const I18N = {
     "w.empty": "තවම වොරන්ටි හිමිකම් නැහැ",
     "w.parent": "මව් Job",
     "w.needDelivered": "වොරන්ටි හිමිකමක් සෑදිය හැක්කේ භාරදුන් Job එකකට පමණි",
+    "w.expiredNoClaim": "වොරන්ටි කල් ඉකුත් වී ඇති නිසා නව හිමිකමක් සෑදිය නොහැක",
+    "w.openClaim": "මෙම Job එකට දැනටමත් විවෘත වොරන්ටි හිමිකමක් ඇත",
     "w.noWarranty": "මෙම Job එකට වොරන්ටි දින වාර්තා වී නැහැ — පළමුව Job එකේ වොරන්ටි දින දමන්න",
     "w.stats": "වොරන්ටි සාරාංශය",
     "w.active": "ක්‍රියාත්මක",
@@ -334,6 +339,7 @@ const I18N = {
     "set.tgRestored": "Telegram වෙතින් restore කළා — {n} Job",
     "set.tgRestoreNone": "Telegram හි උපස්ථයක් හමු නොවීය. පළමුව 'දැන් Telegram වෙත සුරකින්න' ඔබන්න, නැත්නම් channel එකේ backup file එක bot chat එකට forward කර නැවත උත්සාහ කරන්න.",
     "set.tgRestoreBad": "එම file එක වලංගු BTech Fix උපස්ථයක් නොවේ",
+    "set.tgRestoreTooBig": "උපස්ථ file එක ඉතා විශාලයි (උපරිම 50 MB)",
     "set.tgRestoreFail": "Restore අසාර්ථකයි",
     "set.tgNever": "☁️ තවම Telegram වෙත සුරැක නැහැ",
     "set.tgLastSync": "☁️ අවසන් cloud save: {d} · {jobs} jobs · {kb} KB ({mode})",
@@ -476,6 +482,8 @@ const I18N = {
     "toast.deleted": "මකන ලදී",
     "toast.copied": "පිටපත් කළා",
     "toast.err": "දෝෂයක් සිදු විය",
+    "toast.saveFail": "සුරැකීම අසාර්ථකයි — ගබඩාව පිරී ඇතිවා විය හැක",
+    "toast.dbRecovered": "දත්ත ගබඩාව අපිරිසිදු වී තිබුණා — පැරණි පිටපත ආරක්ෂිතව තබා නව දත්ත ගබඩාවක් සාදන ලදී",
     "toast.noTg": "පළමුව සැකසුම්වල Telegram token සහ chat ID දමා Save කරන්න",
     "toast.backupSent": "දත්ත Telegram cloud storage වෙත සුරැකුවා",
     "toast.backupFail": "Telegram වෙත යැවීම අසාර්ථකයි",
@@ -560,7 +568,9 @@ const I18N = {
     "user.resetPwTitle": "Password අලුත් කරන්න — {name}",
     "user.resetPwBtn": "Password අලුත් කරන්න",
     "user.toggleOn": "{name} සක්‍රීය කළා",
-    "user.toggleOff": "{name} අක්‍රීය කළා"
+    "user.toggleOff": "{name} අක්‍රීය කළා",
+    "user.disable": "අක්‍රීය කරන්න",
+    "user.enable": "සක්‍රීය කරන්න"
   },
 
   en: {
@@ -591,6 +601,7 @@ const I18N = {
     "c.discount": "Discount",
     "c.balance": "Balance",
     "c.paid": "Paid",
+    "c.overpaid": "Overpaid",
     "c.status": "Status",
     "c.actions": "Actions",
     "c.date": "Date",
@@ -763,6 +774,8 @@ const I18N = {
     "job.covered": "Covered (same fault)",
     "job.coveredHint": "Invoice Rs. 0.00 — receipt reads 'WARRANTY CLAIM SETTLED'",
     "job.paidCoverage": "Paid (new damage)",
+    "job.paidCoverageHint": "New damage — normal charges apply",
+    "job.statusBlocked": "That status change is not allowed (no going back, and delivered/closed jobs are locked)",
     "job.policy": "Warranty policy",
     "job.policyKeep": "Keep original expiry date",
     "job.policyReset": "Reset warranty from settlement date",
@@ -792,6 +805,8 @@ const I18N = {
     "w.empty": "No warranty claims yet",
     "w.parent": "Parent job",
     "w.needDelivered": "Claims can only be created for delivered jobs",
+    "w.expiredNoClaim": "Warranty has expired — a new claim cannot be created",
+    "w.openClaim": "This job already has an open warranty claim",
     "w.noWarranty": "This job has no warranty days recorded — set them on the job first",
     "w.stats": "Warranty summary",
     "w.active": "Active",
@@ -897,6 +912,7 @@ const I18N = {
     "set.tgRestored": "Restored from Telegram — {n} jobs",
     "set.tgRestoreNone": "No backup found in Telegram. Tap 'Save to Telegram now' first, or forward a backup file from your channel to the bot chat and try again.",
     "set.tgRestoreBad": "That file is not a valid BTech Fix backup",
+    "set.tgRestoreTooBig": "Backup file is too large (max 50 MB)",
     "set.tgRestoreFail": "Restore failed",
     "set.tgNever": "☁️ Not saved to Telegram yet",
     "set.tgLastSync": "☁️ Last cloud save: {d} · {jobs} jobs · {kb} KB ({mode})",
@@ -1048,6 +1064,8 @@ const I18N = {
     "toast.fullNeedsHttp": "Open the app over http:// or https:// to create a full backup",
     "toast.photoAdded": "Photo added",
     "toast.photoFail": "Could not add photo",
+    "toast.saveFail": "Could not save — storage may be full",
+    "toast.dbRecovered": "Saved data was corrupt — a raw copy was kept and a fresh database was started",
     "toast.statusTg": "Status sent to Telegram",
     "toast.noPhone": "No phone number",
     "toast.waLogged": "WhatsApp opened — logged in history",
@@ -1123,7 +1141,9 @@ const I18N = {
     "user.resetPwTitle": "Reset password — {name}",
     "user.resetPwBtn": "Set new password",
     "user.toggleOn": "{name} enabled",
-    "user.toggleOff": "{name} disabled"
+    "user.toggleOff": "{name} disabled",
+    "user.disable": "Disable",
+    "user.enable": "Enable"
   }
 };
 

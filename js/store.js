@@ -218,7 +218,8 @@ const Store = (() => {
   function deepMerge(base, extra) {
     const out = Array.isArray(base) ? base.slice() : Object.assign({}, base);
     if (!extra || typeof extra !== "object") return out;
-    for (const k in extra) {
+    for (const k of Object.keys(extra)) {
+      if (k === "__proto__" || k === "constructor" || k === "prototype") continue;
       if (extra[k] && typeof extra[k] === "object" && !Array.isArray(extra[k]) &&
           base && typeof base[k] === "object" && base[k] !== null) {
         out[k] = deepMerge(base[k], extra[k]);
@@ -229,23 +230,189 @@ const Store = (() => {
     return out;
   }
 
-  function init() {
-    let raw = null;
-    try { raw = localStorage.getItem(STORE_KEY); } catch (e) { raw = null; }
-    if (raw) {
+  function cleanPrefix(v) {
+    const p = String(v == null ? "" : v).toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 16);
+    return p || "JOB";
+  }
+
+  function isPlainObject(v) {
+    return !!v && typeof v === "object" && !Array.isArray(v);
+  }
+  function safeKeys(o) {
+    return Object.keys(o).filter(k => k !== "__proto__" && k !== "constructor" && k !== "prototype");
+  }
+  function strVal(v) { return v == null ? "" : String(v); }
+  function numVal(v, d) { const n = Number(v); return isFinite(n) ? n : (d || 0); }
+  function isoVal(v) {
+    const s = strVal(v);
+    if (!s) return "";
+    return isNaN(new Date(s).getTime()) ? "" : s;
+  }
+  function copyAccessories(v) {
+    const out = {};
+    if (isPlainObject(v)) safeKeys(v).forEach(k => { if (typeof v[k] === "boolean" || typeof v[k] === "string" || typeof v[k] === "number") out[k] = v[k]; });
+    return out;
+  }
+
+  /* Rebuild every stored job from a known schema so restored / hand-edited data
+     can never crash rendering, totals or status updates. */
+  function sanitizeJob(raw) {
+    if (!isPlainObject(raw)) return null;
+    const id = strVal(raw.id).trim();
+    if (!id) return null;
+    const now = new Date().toISOString();
+    const isW = raw.type === "WARRANTY";
+    const flow = isW ? STATUS_FLOW.WARRANTY : STATUS_FLOW.NORMAL;
+    const status = flow.indexOf(raw.status) >= 0 ? raw.status : flow[0];
+    const cc = isPlainObject(raw.customer) ? raw.customer : {};
+    const cd = isPlainObject(raw.device) ? raw.device : {};
+    const createdAt = isoVal(raw.createdAt) || now;
+    const history = (Array.isArray(raw.statusHistory) ? raw.statusHistory : []).filter(isPlainObject)
+      .filter(h => flow.indexOf(h.status) >= 0)
+      .map(h => ({ status: h.status, note: strVal(h.note), at: isoVal(h.at) || createdAt }));
+    const parts = (Array.isArray(raw.parts) ? raw.parts : []).filter(isPlainObject).map(p => ({
+      name: strVal(p.name),
+      qty: Math.max(0, numVal(p.qty, 0)),
+      cost: Math.max(0, numVal(p.cost, 0)),
+      price: Math.max(0, numVal(p.price, 0)),
+      billable: p.billable !== false
+    }));
+    const payments = (Array.isArray(raw.payments) ? raw.payments : []).filter(isPlainObject).map(p => ({
+      amount: numVal(p.amount, 0), method: strVal(p.method) || "Cash", at: isoVal(p.at) || ""
+    }));
+    const waLog = (Array.isArray(raw.waLog) ? raw.waLog : []).filter(isPlainObject).map(w => ({
+      at: isoVal(w.at) || "", type: strVal(w.type), phone: strVal(w.phone), text: strVal(w.text).slice(0, 4000)
+    }));
+    const photos = (Array.isArray(raw.photos) ? raw.photos : []).filter(isPlainObject).map(p => ({
+      id: strVal(p.id), dataUrl: strVal(p.dataUrl), at: isoVal(p.at) || ""
+    })).filter(p => p.id && p.dataUrl);
+    const w = isPlainObject(raw.warranty) ? raw.warranty : {};
+    const inv = isPlainObject(raw.invoice) && strVal(raw.invoice.no)
+      ? { no: strVal(raw.invoice.no), issuedAt: isoVal(raw.invoice.issuedAt) } : null;
+    const job = {
+      id: id,
+      type: isW ? "WARRANTY" : "NORMAL",
+      parentId: raw.parentId ? strVal(raw.parentId) : null,
+      coverage: isW ? (raw.coverage === "paid" ? "paid" : "covered") : "",
+      warrantyPolicy: raw.warrantyPolicy === "reset" ? "reset" : "keep",
+      createdAt: createdAt,
+      updatedAt: isoVal(raw.updatedAt) || createdAt,
+      customer: { name: strVal(cc.name), phone: strVal(cc.phone), altPhone: strVal(cc.altPhone), address: strVal(cc.address) },
+      device: { brand: strVal(cd.brand), model: strVal(cd.model), serial: strVal(cd.serial), type: strVal(cd.type) || "Laptop" },
+      accessories: copyAccessories(raw.accessories),
+      fault: strVal(raw.fault),
+      condition: strVal(raw.condition),
+      checkFee: Math.max(0, numVal(raw.checkFee, 0)),
+      advance: Math.max(0, numVal(raw.advance, 0)),
+      status: status,
+      statusHistory: history.length ? history : [{ status: status, note: "", at: createdAt }],
+      techNotes: strVal(raw.techNotes),
+      customerNote: strVal(raw.customerNote),
+      parts: parts,
+      labor: Math.max(0, numVal(raw.labor, 0)),
+      discount: Math.max(0, numVal(raw.discount, 0)),
+      payments: payments,
+      invoice: inv,
+      warranty: { days: Math.max(0, numVal(w.days, 0)), start: isoVal(w.start), expiry: isoVal(w.expiry) },
+      deliveredAt: isoVal(raw.deliveredAt),
+      photos: photos,
+      waLog: waLog
+    };
+    if (raw.customerId) job.customerId = strVal(raw.customerId);
+    return job;
+  }
+
+  function sanitizeCustomer(raw) {
+    if (!isPlainObject(raw)) return null;
+    const id = strVal(raw.id).trim();
+    if (!id) return null;
+    return {
+      id: id,
+      name: strVal(raw.name).trim(),
+      phone: strVal(raw.phone).trim(),
+      altPhone: strVal(raw.altPhone).trim(),
+      address: strVal(raw.address).trim(),
+      area: strVal(raw.area).trim(),
+      type: raw.type === "individual" ? "individual" : "shop",
+      notes: strVal(raw.notes).trim(),
+      createdAt: isoVal(raw.createdAt) || new Date().toISOString()
+    };
+  }
+
+  function sanitizeAudit(raw) {
+    if (!isPlainObject(raw)) return null;
+    const text = strVal(raw.text);
+    if (!text) return null;
+    return {
+      at: isoVal(raw.at) || "",
+      type: strVal(raw.type),
+      text: text.slice(0, 1000),
+      jobId: strVal(raw.jobId)
+    };
+  }
+
+  function sanitizeCounters(raw) {
+    const out = {};
+    if (isPlainObject(raw)) safeKeys(raw).forEach(k => {
+      const n = Number(raw[k]);
+      if (isFinite(n) && n >= 0) out[k] = Math.floor(n);
+    });
+    return out;
+  }
+
+  function sanitizeList(raw, fn) {
+    const out = [], seen = new Set();
+    (Array.isArray(raw) ? raw : []).forEach(item => {
+      const v = fn(item);
+      if (!v || seen.has(v.id)) return;
+      seen.add(v.id);
+      out.push(v);
+    });
+    return out;
+  }
+
+  function normalizeDb(d) {
+    if (!isPlainObject(d)) d = blankDB();
+    if (!isPlainObject(d.settings)) d.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    if (!isPlainObject(d.settings.telegram)) d.settings.telegram = {};
+    d.jobs = sanitizeList(d.jobs, sanitizeJob);
+    d.customers = sanitizeList(d.customers, sanitizeCustomer);
+    d.audit = (Array.isArray(d.audit) ? d.audit : []).map(sanitizeAudit).filter(Boolean);
+    d.counters = sanitizeCounters(d.counters);
+    return d;
+  }
+
+  let recoveryInfo = null;
+
+  function parseStoredDb(raw) {
+    if (!raw) return blankDB();
+    let parsed = null;
+    let bad = false;
+    try { parsed = JSON.parse(raw); } catch (e) { bad = true; }
+    if (!bad && (!isPlainObject(parsed))) bad = true;
+    if (bad) {
+      const at = new Date().toISOString();
       try {
-        const parsed = JSON.parse(raw);
-        db = deepMerge(blankDB(), parsed);
-      } catch (e) {
-        console.error("Corrupt database, starting fresh", e);
-        db = blankDB();
-      }
-    } else {
-      db = blankDB();
+        localStorage.setItem(STORE_KEY + ".corrupt", raw);
+        localStorage.setItem(STORE_KEY + ".corrupt.at", at);
+      } catch (e) { /* storage unavailable/full */ }
+      recoveryInfo = { at: at, bytes: String(raw).length, key: STORE_KEY + ".corrupt" };
+      console.error("Database was corrupt — raw copy kept at " + STORE_KEY + ".corrupt; starting with a fresh copy", parsed);
+      return blankDB();
+    }
+    return normalizeDb(deepMerge(blankDB(), parsed));
+  }
+
+  /* skipSave=true is used when re-reading another tab's write: a tab must never
+     write back (e.g. while seeding defaults) over what the active tab just saved. */
+  function ensureDefaults(skipSave) {
+    if (!isPlainObject(db.settings)) db.settings = JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+    if (db.settings.jobPrefix !== cleanPrefix(db.settings.jobPrefix)) {
+      db.settings.jobPrefix = cleanPrefix(db.settings.jobPrefix);
     }
     if (!db.settings.templates) db.settings.templates = JSON.parse(JSON.stringify(DEFAULT_TEMPLATES));
     for (const l of ["si", "en"]) {
-      if (!db.settings.templates[l]) db.settings.templates[l] = {};
+      if (!isPlainObject(db.settings.templates[l])) db.settings.templates[l] = {};
       for (const k in DEFAULT_TEMPLATES[l]) {
         if (!db.settings.templates[l][k]) db.settings.templates[l][k] = DEFAULT_TEMPLATES[l][k];
       }
@@ -260,7 +427,7 @@ const Store = (() => {
     if (!db.settings.customersSeeded) {
       SEED_CUSTOMERS.forEach(c => insertCustomer({ name: c.name, area: c.area, type: "shop" }));
       db.settings.customersSeeded = true;
-      save();
+      if (!skipSave) save();
     }
     if (!db.settings.businessInfoSeeded) {
       // Existing local databases from before the public listing lookup: fill only
@@ -270,10 +437,34 @@ const Store = (() => {
         db.settings.address = DEFAULT_SETTINGS.address;
       }
       db.settings.businessInfoSeeded = true;
-      save();
+      if (!skipSave) save();
     }
+  }
+
+  function init() {
+    recoveryInfo = null;
+    let raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (e) { raw = null; }
+    db = parseStoredDb(raw);
+    ensureDefaults();
     return db;
   }
+
+  /* Re-read the database after another tab wrote to localStorage. */
+  function reloadFromStorage() {
+    recoveryInfo = null;
+    let raw = null;
+    try { raw = localStorage.getItem(STORE_KEY); } catch (e) { raw = null; }
+    db = parseStoredDb(raw);
+    ensureDefaults(true);
+    lastSig = cloudSignature();
+    return db;
+  }
+
+  function recovery() { return recoveryInfo ? Object.assign({}, recoveryInfo) : null; }
+
+  let saveErrCb = null;
+  function setSaveErrorHandler(fn) { saveErrCb = typeof fn === "function" ? fn : null; }
 
   function save() {
     try {
@@ -288,6 +479,7 @@ const Store = (() => {
       return true;
     } catch (e) {
       console.error("Save failed", e);
+      if (saveErrCb) { try { saveErrCb(e); } catch (e2) { /* ignore */ } }
       return false;
     }
   }
@@ -305,7 +497,7 @@ const Store = (() => {
 
   function nextJobId() {
     const y = year();
-    const prefix = (db.settings.jobPrefix || "JOB").toUpperCase();
+    const prefix = cleanPrefix(db.settings.jobPrefix);
     let seq = Number(db.counters["job" + y] || 0);
     let id;
     do {
@@ -318,7 +510,7 @@ const Store = (() => {
 
   function peekJobId() {
     const y = year();
-    const prefix = (db.settings.jobPrefix || "JOB").toUpperCase();
+    const prefix = cleanPrefix(db.settings.jobPrefix);
     let seq = Number(db.counters["job" + y] || 0);
     let id;
     do {
@@ -360,7 +552,7 @@ const Store = (() => {
 
   function addJob(input) {
     const now = new Date().toISOString();
-    const j = Object.assign({
+    const base = Object.assign({
       id: nextJobId(),
       type: "NORMAL",
       parentId: null,
@@ -389,6 +581,8 @@ const Store = (() => {
       photos: [],
       waLog: []
     }, input || {});
+    const j = sanitizeJob(base) || base;
+    if (input && input.customerId) j.customerId = String(input.customerId);
     j.statusHistory = j.statusHistory || [{ status: j.status, note: "", at: now }];
     db.jobs.push(j);
     audit("job.create", "Job created: " + j.id + " — " + (j.customer.name || ""), j.id);
@@ -413,6 +607,11 @@ const Store = (() => {
     db.jobs.splice(idx, 1);
     audit("job.delete", "Job deleted: " + j.id, j.id);
     save();
+    try {
+      if (typeof PhotoStore !== "undefined" && PhotoStore && PhotoStore.remove) {
+        PhotoStore.remove(id).catch(function () { /* ignore */ });
+      }
+    } catch (e) { /* ignore */ }
     return true;
   }
 
@@ -465,8 +664,21 @@ const Store = (() => {
     const c = customer(id);
     if (!c) return null;
     const p = patch || {};
+    // Capture matching jobs before changing name/phone (matching may rely on them).
+    const affected = customerJobs(c);
     ["name", "phone", "altPhone", "address", "area", "type", "notes"].forEach(k => {
       if (p[k] !== undefined) c[k] = String(p[k] || "").trim();
+    });
+    const now = new Date().toISOString();
+    affected.forEach(match => {
+      const j = db.jobs.find(x => x.id === match.id);
+      if (!j) return;
+      let changed = false;
+      ["name", "phone", "altPhone", "address"].forEach(k => {
+        if (p[k] !== undefined && j.customer[k] !== c[k]) { j.customer[k] = c[k]; changed = true; }
+      });
+      if (j.customerId !== c.id) { j.customerId = c.id; changed = true; }
+      if (changed) j.updatedAt = now;
     });
     save();
     return c;
@@ -540,18 +752,26 @@ const Store = (() => {
     const total = covered ? 0 : Math.max(0, subtotal - discount);
     const advance = Number(j.advance) || 0;
     const payments = (j.payments || []).reduce((s, p) => s + (Number(p.amount) || 0), 0);
-    const paid = covered ? 0 : advance + payments;
+    const received = covered ? 0 : advance + payments;
+    const paid = covered ? 0 : Math.min(Math.max(0, received), total);
+    const overpaid = covered ? 0 : Math.max(0, received - total);
     const balance = covered ? 0 : Math.max(0, total - paid);
     const profit = covered ? 0 - partsCogs : paid - partsCogs;
-    return { partsBillable, partsCogs, labor, checkFee, discount, subtotal, total, advance, payments, paid, balance, profit, covered };
+    return { partsBillable, partsCogs, labor, checkFee, discount, subtotal, total, advance, payments, received, paid, overpaid, balance, profit, covered };
   }
 
   function isFinal(j) { return FINAL_STATUS.indexOf(j.status) >= 0; }
   function isReady(j) { return READY_STATUS.indexOf(j.status) >= 0; }
 
+  function localMonthKey(value) {
+    const d = value ? new Date(value) : new Date();
+    if (isNaN(d.getTime())) return "";
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
+  }
+
   function kpis() {
     const all = db.jobs;
-    const month = new Date().toISOString().slice(0, 7);
+    const month = localMonthKey();
     let revenue = 0, monthRevenue = 0, warrantyOpen = 0, inProgress = 0, ready = 0, delivered = 0, claims = 0;
     for (const j of all) {
       const tt = totals(j);
@@ -562,7 +782,7 @@ const Store = (() => {
       if (j.status === "Delivered" || j.status === "Closed (Warranty)") {
         delivered += 1;
         revenue += tt.paid;
-        if ((j.deliveredAt || "").slice(0, 7) === month) monthRevenue += tt.paid;
+        if (localMonthKey(j.deliveredAt) === month) monthRevenue += tt.paid;
       }
     }
     return { total: all.length, inProgress, ready, delivered, claims, warrantyOpen, revenue, monthRevenue };
@@ -572,34 +792,66 @@ const Store = (() => {
   function setStatus(id, status, note, opts) {
     const j = job(id);
     if (!j) return null;
+    const flow = j.type === "WARRANTY" ? STATUS_FLOW.WARRANTY : STATUS_FLOW.NORMAL;
+    const curIdx = flow.indexOf(j.status);
+    const nextIdx = flow.indexOf(status);
+    if (nextIdx < 0) return null;
+    // Never change a job after it reached a final status (e.g. Delivered → Returned No Fix).
+    if (j.status !== status && curIdx >= 0 && isFinal(j)) return null;
+    // Never move a job backwards through its pipeline (e.g. Delivered → Repairing).
+    if (curIdx >= 0 && nextIdx < curIdx) return null;
     const now = new Date().toISOString();
+    // Re-saving the same status must not re-stamp deliveredAt / reset warranty / re-issue invoice.
+    if (j.status === status) {
+      j.updatedAt = now;
+      if (note != null) j.customerNote = note;
+      if (note) j.statusHistory.push({ status: status, note: note, at: now });
+      audit("job.status", j.id + " → " + status, j.id);
+      save();
+      return j;
+    }
     j.status = status;
     j.updatedAt = now;
     if (note != null) j.customerNote = note;
     j.statusHistory.push({ status: status, note: note || "", at: now });
 
     if (status === "Delivered" || status === "Closed (Warranty)") {
-      j.deliveredAt = now;
-      const days = Number(j.warranty && j.warranty.days) || 0;
-      if (j.type === "WARRANTY" && j.parentId) {
-        const parent = job(j.parentId);
-        if (j.warrantyPolicy === "reset" && days > 0) {
-          j.warranty.start = now;
-          j.warranty.expiry = addDays(now, days);
-        } else if (parent && parent.warranty && parent.warranty.expiry) {
-          j.warranty.start = j.warranty.start || (parent.warranty.start || "");
-          j.warranty.expiry = parent.warranty.expiry;
-        } else if (days > 0) {
-          j.warranty.start = now;
-          j.warranty.expiry = addDays(now, days);
+      if (!j.deliveredAt) j.deliveredAt = now;
+      const deliveredAt = j.deliveredAt;
+      const days = Math.max(0, Number(j.warranty && j.warranty.days) || 0);
+      if (!isPlainObject(j.warranty)) j.warranty = { days: days, start: "", expiry: "" };
+      if (j.type === "WARRANTY") {
+        const parent = j.parentId ? job(j.parentId) : null;
+        const parentW = parent && parent.warranty ? parent.warranty : null;
+        if (j.warrantyPolicy === "reset") {
+          // Reset policy: only a positive day count creates a new warranty window.
+          if (days > 0) {
+            j.warranty.start = deliveredAt;
+            j.warranty.expiry = addDays(deliveredAt, days);
+          } else {
+            j.warranty.start = "";
+            j.warranty.expiry = "";
+          }
+        } else {
+          // Keep policy: inherit the parent's window; if the parent (or its
+          // expiry) is missing, never invent a fresh warranty for the claim.
+          if (parentW && parentW.expiry) {
+            j.warranty.start = parentW.start || "";
+            j.warranty.expiry = parentW.expiry;
+          } else {
+            j.warranty.start = "";
+            j.warranty.expiry = "";
+          }
         }
       } else if (days > 0) {
-        j.warranty.start = now;
-        j.warranty.expiry = addDays(now, days);
+        j.warranty.start = deliveredAt;
+        j.warranty.expiry = addDays(deliveredAt, days);
+      } else {
+        j.warranty.start = "";
+        j.warranty.expiry = "";
       }
       // Paid jobs get an auto invoice on delivery; a covered warranty claim is Rs. 0.00 (credit receipt only).
-      if ((status === "Delivered" || status === "Closed (Warranty)") && !j.invoice &&
-          !(j.type === "WARRANTY" && j.coverage === "covered")) {
+      if (!j.invoice && !(j.type === "WARRANTY" && j.coverage === "covered")) {
         j.invoice = { no: nextInvoiceNo(), issuedAt: now };
       }
     }
@@ -627,6 +879,10 @@ const Store = (() => {
     const parent = job(parentId);
     if (!parent) return { ok: false, error: "parent" };
     if (parent.status !== "Delivered") return { ok: false, error: "delivered" };
+    if (warrantyInfo(parent).state !== "valid") return { ok: false, error: "warranty" };
+    if (db.jobs.some(j => j.type === "WARRANTY" && j.parentId === parentId && !isFinal(j))) {
+      return { ok: false, error: "open-claim" };
+    }
     const now = new Date().toISOString();
     const id = nextClaimId(parentId);
     const claim = {
@@ -707,7 +963,8 @@ const Store = (() => {
      an account created on https:// can also sign in when the app is opened from
      file:// (where crypto.subtle is unavailable). */
   const SESSION_KEY = "btechfix.session.v1";
-  const PW_ITER = 30000;
+  const PW_ITER = 100000;
+  const LEGACY_PW_ITER = 30000;
   const PW_MIN = 4;
   let sessionUser = null;
 
@@ -850,9 +1107,13 @@ const Store = (() => {
   function otherActiveAdmins(exceptId) {
     return (db.users || []).filter(u => u.role === "admin" && u.active !== false && u.id !== exceptId);
   }
+  function userIterations(u) {
+    const n = Number(u && u.iterations);
+    return isFinite(n) && n > 0 ? n : LEGACY_PW_ITER;
+  }
   function verifyPassword(u, password) {
     if (!u || !u.salt || !u.hash) return false;
-    return sameHash(hashPassword(password, u.salt, u.iterations || PW_ITER), u.hash);
+    return sameHash(hashPassword(password, u.salt, userIterations(u)), u.hash);
   }
 
   function createUser(input) {
@@ -974,6 +1235,13 @@ const Store = (() => {
       return { ok: false, error: "invalid" };
     }
     if (u.active === false) return { ok: false, error: "inactive" };
+    // Transparently upgrade hashes created with an older (lower) iteration count.
+    if (userIterations(u) < PW_ITER) {
+      const salt = randomSalt();
+      u.salt = salt;
+      u.hash = hashPassword(password, salt, PW_ITER);
+      u.iterations = PW_ITER;
+    }
     u.lastLoginAt = new Date().toISOString();
     audit("auth.login", "Login: @" + u.username + " (" + cleanRole(u.role) + ")");
     writeSession(u);
@@ -1060,38 +1328,45 @@ const Store = (() => {
   }
 
   function importObject(obj, mode) {
-    const src = obj && obj.jobs ? obj : (obj && obj.data && obj.data.jobs ? obj.data : null);
-    if (!src || !Array.isArray(src.jobs)) return { ok: false, error: "invalid" };
+    const src = obj && Array.isArray(obj.jobs) ? obj : (obj && obj.data && Array.isArray(obj.data.jobs) ? obj.data : null);
+    if (!src) return { ok: false, error: "invalid" };
+    const incomingJobs = sanitizeList(src.jobs, sanitizeJob);
+    if (src.jobs.length > 0 && incomingJobs.length === 0) return { ok: false, error: "invalid" };
+    const incomingCustomers = sanitizeList(src.customers, sanitizeCustomer);
     if (mode === "merge") {
       let added = 0;
       const ids = new Set(db.jobs.map(j => j.id));
-      for (const j of src.jobs) {
+      for (const j of incomingJobs) {
         if (!ids.has(j.id)) { db.jobs.push(j); ids.add(j.id); added += 1; }
       }
-      if (Array.isArray(src.customers)) {
-        const cids = new Set(db.customers.map(c => c.id));
-        src.customers.forEach(c => { if (c && c.id && !cids.has(c.id)) { db.customers.push(c); cids.add(c.id); } });
-      }
-      if (src.counters) db.counters = Object.assign({}, src.counters, db.counters);
+      const cids = new Set(db.customers.map(c => c.id));
+      incomingCustomers.forEach(c => { if (!cids.has(c.id)) { db.customers.push(c); cids.add(c.id); } });
+      if (isPlainObject(src.counters)) db.counters = Object.assign({}, sanitizeCounters(src.counters), db.counters);
       audit("data.import", "Merged backup: " + added + " jobs added");
       save();
       return { ok: true, count: added };
     }
-    const fresh = deepMerge(blankDB(), src);
-    fresh.settings = deepMerge(blankDB().settings, src.settings || {});
+    const fresh = normalizeDb(deepMerge(blankDB(), src));
+    fresh.settings = deepMerge(blankDB().settings, isPlainObject(src.settings) ? src.settings : {});
+    fresh.settings.jobPrefix = cleanPrefix(fresh.settings.jobPrefix);
+    fresh.app = "BTechFix";
+    fresh.schema = 1;
     // User accounts and the auto-lock setting are device-local: backups never
     // contain them, so restoring must never wipe (or replace) this device's logins.
     fresh.users = db.users;
     fresh.security = db.security;
-    // Keep this device connected to Telegram when it already has a bot token:
-    // backup files intentionally do not carry the token.
+    // Telegram: never import a bot token from an untrusted backup file. When this
+    // device already has a token, keep its own connection settings; otherwise clear
+    // token/chatId from the backup so a crafted file cannot redirect future uploads.
     const curTg = db.settings.telegram || {};
     if (curTg.token) {
       const keepTg = {};
       ["token", "chatId", "autoSave", "autoBackup", "alerts"].concat(TG_META_KEYS).forEach(k => {
         if (curTg[k] !== undefined) keepTg[k] = curTg[k];
       });
-      fresh.settings.telegram = Object.assign({}, fresh.settings.telegram || {}, keepTg);
+      fresh.settings.telegram = Object.assign({}, fresh.settings.telegram || {}, keepTg, { token: curTg.token });
+    } else {
+      fresh.settings.telegram = Object.assign({}, fresh.settings.telegram || {}, { token: "", chatId: "" });
     }
     db = fresh;
     audit("data.import", "Restored backup: " + db.jobs.length + " jobs");
@@ -1108,12 +1383,17 @@ const Store = (() => {
     db.users = keepUsers;
     db.security = keepSecurity;
     save();
+    try {
+      if (typeof PhotoStore !== "undefined" && PhotoStore && PhotoStore.clear) {
+        PhotoStore.clear().catch(function () { /* ignore */ });
+      }
+    } catch (e) { /* ignore */ }
   }
 
   /* ---------- full backup archive (hosting files + database, stored as ZIP) ---------- */
   const FULL_BACKUP_FILES = [
     "index.html", "manifest.webmanifest", "sw.js", "README.md",
-    "css/app.css", "assets/icon.svg",
+    "css/app.css", "assets/icon.svg", "assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png",
     "js/i18n.js", "js/store.js", "js/ui.js", "js/lookup.js", "js/ocr.js", "js/views.js", "js/app.js",
     "vendor/tesseract/tesseract.min.js", "vendor/tesseract/worker.min.js",
     "vendor/tesseract/tesseract-core-lstm.wasm.js", "vendor/tesseract/tesseract-core-simd-lstm.wasm.js",
@@ -1327,15 +1607,22 @@ const Store = (() => {
     return tgParseBackupText(new TextDecoder().decode(bytes));
   }
 
+  const TG_MAX_BACKUP_BYTES = 50 * 1024 * 1024;
+
   async function tgDownloadFile(fileId) {
     const tg = db.settings.telegram || {};
     if (!tg.token) throw new Error("no-token");
     const info = await tgCall("getFile", { file_id: fileId });
     const f = (info && info.result) || {};
     if (!f.file_path) throw new Error("tg-no-file");
+    if (Number(f.file_size) > TG_MAX_BACKUP_BYTES) throw new Error("tg-too-large");
     const res = await tgFetch("https://api.telegram.org/file/bot" + tg.token + "/" + f.file_path, { method: "GET" }, 120000);
     if (!res.ok) throw new Error("HTTP " + res.status);
+    let cl = 0;
+    try { cl = Number(res.headers && res.headers.get ? res.headers.get("content-length") : 0) || 0; } catch (e) { cl = 0; }
+    if (cl > TG_MAX_BACKUP_BYTES) throw new Error("tg-too-large");
     const bytes = new Uint8Array(await res.arrayBuffer());
+    if (bytes.length > TG_MAX_BACKUP_BYTES) throw new Error("tg-too-large");
     return { bytes: bytes, filePath: f.file_path, size: bytes.length };
   }
 
@@ -1460,6 +1747,7 @@ const Store = (() => {
     const importMode = mode === "merge" ? "merge" : "replace";
     const src = source === "updates" ? "updates" : "auto";
     let found = null;
+    let tooLarge = false;
 
     if (src === "auto" && tg.lastSyncFileId) {
       try {
@@ -1473,7 +1761,7 @@ const Store = (() => {
             date: 0
           };
         }
-      } catch (e) { /* stale file_id → try recent updates below */ }
+      } catch (e) { if (e && e.message === "tg-too-large") tooLarge = true; /* stale file_id → try recent updates below */ }
     }
 
     if (!found) {
@@ -1500,11 +1788,11 @@ const Store = (() => {
           const got = await tgDownloadFile(d.fileId);
           const obj = await tgParseBackupBytes(got.bytes);
           if (obj) { found = { obj: obj, source: "updates", fileName: d.fileName, fileKind: d.fileKind, messageId: d.messageId, date: d.date }; break; }
-        } catch (e) { /* try the next candidate file */ }
+        } catch (e) { if (e && e.message === "tg-too-large") tooLarge = true; /* try the next candidate file */ }
       }
     }
 
-    if (!found) throw new Error("tg-no-backup");
+    if (!found) throw new Error(tooLarge ? "tg-too-large" : "tg-no-backup");
     const res = importObject(found.obj, importMode);
     if (!res.ok) throw new Error("tg-invalid-backup");
     if (db.settings.telegram) {
@@ -1530,7 +1818,8 @@ const Store = (() => {
   }
 
   return {
-    init, save, setChangeHandler, data, settings, audit,
+    init, save, setChangeHandler, reloadFromStorage, recovery, setSaveErrorHandler,
+    data, settings, audit,
     nextJobId, nextInvoiceNo, peekJobId,
     jobs, job, addJob, updateJob, deleteJob,
     customers, customer, addCustomer, updateCustomer, deleteCustomer,
@@ -1585,8 +1874,16 @@ const PhotoStore = (() => {
   }
 
   function put(jobId, items) {
-    return tx("readwrite", s => s.put({ jobId: jobId, items: items })).catch(() => null);
+    return tx("readwrite", s => s.put({ jobId: jobId, items: items })).then(() => true).catch(() => false);
   }
 
-  return { get, put };
+  function remove(jobId) {
+    return tx("readwrite", s => s.delete(jobId)).then(() => true).catch(() => false);
+  }
+
+  function clear() {
+    return tx("readwrite", s => s.clear()).then(() => true).catch(() => false);
+  }
+
+  return { get, put, remove, clear };
 })();

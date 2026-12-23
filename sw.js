@@ -1,5 +1,5 @@
 /* BTech Fix — offline app shell cache */
-const CACHE = "btechfix-v9";
+const CACHE = "btechfix-v10";
 const SHELL = [
   "./",
   "./index.html",
@@ -12,7 +12,15 @@ const SHELL = [
   "./js/views.js",
   "./js/app.js",
   "./manifest.webmanifest",
-  "./assets/icon.svg"
+  "./assets/icon.svg",
+  "./assets/icon-192.png",
+  "./assets/icon-512.png",
+  "./assets/apple-touch-icon.png",
+  "./vendor/tesseract/tesseract.min.js",
+  "./vendor/tesseract/worker.min.js",
+  "./vendor/tesseract/tesseract-core-lstm.wasm.js",
+  "./vendor/tesseract/tesseract-core-simd-lstm.wasm.js",
+  "./vendor/tesseract/eng.traineddata.gz"
 ];
 
 self.addEventListener("install", (event) => {
@@ -35,8 +43,9 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   // Only handle same-origin requests; Telegram API etc. always go to network.
   if (url.origin !== self.location.origin) return;
-  // Server-side helpers / test files are never cached.
-  if (/\/(tests|vendor)\//.test(url.pathname)) return;
+  // Test helpers are never cached. Vendor OCR assets (under /vendor/) are
+  // precached with the shell so photo OCR also works offline after first load.
+  if (/\/tests\//.test(url.pathname)) return;
 
   // Network-first for pages & app JS/CSS so updates appear on next load,
   // falling back to the cache when offline.

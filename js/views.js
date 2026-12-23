@@ -301,7 +301,7 @@ const Views = (() => {
 
     const payRows = (j.payments || []).map((p, i) =>
       '<tr><td>' + esc(fmtDateTime(p.at)) + '</td><td class="num">' + esc(money(p.amount)) + '</td>' +
-      '<td>' + esc(t("pay." + p.method) || p.method) + '</td>' +
+      '<td>' + esc(UI.labelOr("pay." + p.method, p.method)) + '</td>' +
       '<td><button class="btn btn-sm btn-ghost" data-action="pay-del" data-id="' + esc(j.id) + '" data-index="' + i + '">✕</button></td></tr>').join("");
 
     const chargesCard = card(t("job.charges"),
@@ -383,7 +383,7 @@ const Views = (() => {
     const waCard = card(t("job.waLog"),
       (j.waLog && j.waLog.length
         ? '<div class="timeline">' + j.waLog.map(w =>
-          '<div class="tl-item"><div class="tl-title">' + esc(t("msg.tpl." + w.type) || w.type) + '</div>' +
+          '<div class="tl-item"><div class="tl-title">' + esc(UI.labelOr("msg.tpl." + w.type, w.type)) + '</div>' +
           '<div class="tl-meta">' + esc(fmtDateTime(w.at)) + ' · ' + esc(w.phone) + '</div>' +
           '<div class="tl-note">' + esc(String(w.text || "").slice(0, 160)) + '</div></div>').join("") + '</div>'
         : '<div class="tiny muted">' + esc(t("job.noWa")) + '</div>'),
@@ -415,6 +415,7 @@ const Views = (() => {
       (tt.discount ? '<div class="t-row"><span>' + esc(t("c.discount")) + '</span><span>− ' + esc(money(tt.discount)) + '</span></div>' : '') +
       '<div class="t-row grand"><span>' + esc(t("c.total")) + '</span><span>' + esc(money(tt.total)) + '</span></div>' +
       '<div class="t-row"><span>' + esc(t("c.paid")) + '</span><span>' + esc(money(tt.paid)) + '</span></div>' +
+      (tt.overpaid > 0 ? '<div class="t-row"><span>' + esc(t("c.overpaid")) + '</span><span>' + esc(money(tt.overpaid)) + '</span></div>' : '') +
       '<div class="t-row ' + (tt.balance > 0 ? "due" : "pay") + '"><span>' + esc(t("c.balance")) + '</span><span>' + esc(money(tt.balance)) + '</span></div>' +
       '<div class="t-row tiny muted"><span>' + esc(t("c.cogs")) + '</span><span>' + esc(money(tt.partsCogs)) + '</span></div>' +
       (j.type !== "WARRANTY" ? '<div class="t-row tiny muted"><span>' + esc(t("c.profit")) + '</span><span>' + esc(money(tt.profit)) + '</span></div>' : '') +
@@ -658,7 +659,7 @@ const Views = (() => {
           log.slice(0, 120).map(x => '<tr><td>' + esc(fmtDateTime(x.w.at)) + '</td>' +
             '<td><a href="#/job/' + esc(x.job.id) + '">' + esc(x.job.id) + '</a></td>' +
             '<td>' + esc(UI.prettyPhone(x.w.phone)) + '</td>' +
-            '<td>' + esc(t("msg.tpl." + x.w.type) || x.w.type) + '</td>' +
+            '<td>' + esc(UI.labelOr("msg.tpl." + x.w.type, x.w.type)) + '</td>' +
             '<td class="wrap">' + esc(String(x.w.text || "").slice(0, 90)) + '</td></tr>').join("") +
           '</tbody></table></div>'
           : '<div class="empty"><div class="big">💬</div>' + esc(t("msg.logEmpty")) + '</div>'));

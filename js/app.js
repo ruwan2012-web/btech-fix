@@ -49,7 +49,9 @@
   function currentRoute() {
     const raw = location.hash.replace(/^#\/?/, "");
     const parts = raw.split("/");
-    return { name: parts[0] || "dashboard", param: decodeURIComponent(parts[1] || "") };
+    let param = "";
+    try { param = decodeURIComponent(parts[1] || ""); } catch (e) { param = parts[1] || ""; }
+    return { name: parts[0] || "dashboard", param: param };
   }
 
   function navigate(hash) {
@@ -175,9 +177,10 @@
       el.innerHTML = '<div class="tiny muted">' + UI.esc(t("c.none")) + '</div>';
       return;
     }
-    el.innerHTML = items.map(p =>
-      '<figure><img src="' + p.dataUrl + '" alt="">' +
-      '<button type="button" data-action="photo-del" data-id="' + UI.esc(jobId) + '" data-photo="' + UI.esc(p.id) + '">✕</button></figure>').join("");
+    el.innerHTML = items.filter(p => p && typeof p.dataUrl === "string" && /^data:image\//i.test(p.dataUrl)).map(p =>
+      '<figure><img src="' + UI.attr(p.dataUrl) + '" alt="">' +
+      '<button type="button" data-action="photo-del" data-id="' + UI.esc(jobId) + '" data-photo="' + UI.esc(p.id) + '">✕</button></figure>').join("")
+      || '<div class="tiny muted">' + UI.esc(t("c.none")) + '</div>';
   }
 
   function pickPhoto(jobId) {
@@ -194,7 +197,8 @@
           const dataUrl = await compressImage(f, 1200, 0.72);
           items.push({ id: Date.now() + "-" + Math.random().toString(36).slice(2, 7), dataUrl: dataUrl, at: new Date().toISOString() });
         }
-        await PhotoStore.put(jobId, items);
+        const saved = await PhotoStore.put(jobId, items);
+        if (!saved) { UI.toast(t("toast.photoFail"), "err"); return; }
         UI.toast(t("toast.photoAdded"), "ok");
         loadPhotos(jobId);
       } catch (e) {
@@ -206,7 +210,8 @@
 
   async function deletePhoto(jobId, photoId) {
     const items = await PhotoStore.get(jobId);
-    await PhotoStore.put(jobId, items.filter(p => p.id !== photoId));
+    const saved = await PhotoStore.put(jobId, items.filter(p => p.id !== photoId));
+    if (!saved) { UI.toast(t("toast.photoFail"), "err"); return; }
     loadPhotos(jobId);
   }
 
@@ -435,6 +440,14 @@
     navigate("#/job/" + job.id);
   }
 
+  /* ================= WARRANTY ================= */
+  function warrantySearch() {
+    const q = str("wSearch");
+    const box = $("wResults");
+    if (!box) return;
+    box.innerHTML = q ? Views.wResultsHTML(Store.findParentCandidates(q)) : "";
+  }
+
   function refreshCustList() {
     const el = $("custList");
     if (el) el.innerHTML = Views.custListHTML();
@@ -446,7 +459,7 @@
     if (!j) return;
     const status = str("jStatus");
     const note = str("jNote");
-    Store.setStatus(jobId, status, note);
+    if (!Store.setStatus(jobId, status, note)) { UI.toast(t("job.statusBlocked"), "err"); return; }
     UI.toast(t("job.statusUpdated"), "ok");
     const s = Store.settings();
     if (s.telegram && s.telegram.alerts && Store.tgConfigured()) {
@@ -463,6 +476,7 @@
     if (!j) return;
     if (j.status !== "Delivered") { UI.toast(t("w.needDelivered"), "err"); return; }
     const wi = Store.warrantyInfo(j);
+    if (wi.state !== "valid") { UI.toast(t("w.expiredNoClaim"), "err"); return; }
     const wText = wi.state === "valid" ? (t("w.valid") + " · " + t("w.left", { n: wi.daysLeft })) : (wi.state === "expired" ? t("w.expired") : t("c.none"));
     UI.openModal(
       UI.modalHead(t("job.spawnClaim") + " — " + parentId) +
@@ -471,7 +485,7 @@
       '<label class="check" style="margin-bottom:6px;align-items:flex-start"><input type="radio" name="cov" value="covered" checked> ' +
       '<span><strong>' + UI.esc(t("job.covered")) + '</strong><br><span class="tiny muted">' + UI.esc(t("job.coveredHint")) + '</span></span></label>' +
       '<label class="check" style="align-items:flex-start"><input type="radio" name="cov" value="paid"> ' +
-      '<span><strong>' + UI.esc(t("job.paidCoverage")) + '</strong><br><span class="tiny muted">' + UI.esc(t("job.paidCoverage")) + '</span></span></label>' +
+      '<span><strong>' + UI.esc(t("job.paidCoverage")) + '</strong><br><span class="tiny muted">' + UI.esc(t("job.paidCoverageHint")) + '</span></span></label>' +
       '</div>' +
       '<div class="field"><label>' + UI.esc(t("job.policy")) + '</label>' +
       '<select id="mPolicy"><option value="keep">' + UI.esc(t("job.policyKeep")) + '</option>' +
@@ -490,7 +504,13 @@
     const policy = ($("mPolicy") || {}).value || "keep";
     const res = Store.spawnClaim(parentId, cov, policy);
     UI.closeModal();
-    if (!res.ok) { UI.toast(t("w.needDelivered"), "err"); return; }
+    if (!res.ok) {
+      const msg = res.error === "delivered" ? t("w.needDelivered")
+        : res.error === "open-claim" ? t("w.openClaim")
+        : t("w.expiredNoClaim");
+      UI.toast(msg, "err");
+      return;
+    }
     UI.toast(t("job.claimCreated", { id: res.job.id }), "ok");
     navigate("#/job/" + res.job.id);
   }
@@ -523,8 +543,8 @@
     s.email = str("sEmail");
     s.hoursSi = str("sHoursSi");
     s.hoursEn = str("sHoursEn");
-    s.defaultWarrantyDays = num("sWarranty");
-    s.jobPrefix = (str("sPrefix") || "JOB").toUpperCase();
+    s.defaultWarrantyDays = Math.max(0, Math.round(num("sWarranty")));
+    s.jobPrefix = (str("sPrefix") || "JOB").toUpperCase().replace(/[^A-Z0-9_-]/g, "").slice(0, 16) || "JOB";
     s.laborDefault = num("sLabor");
     s.checkFeeDefault = num("sCheckFee");
     const lang = ($("sLang") || {}).value || LANG;
@@ -615,6 +635,7 @@
       const msg = (e && e.message) || "";
       if (msg === "tg-no-backup") UI.toast(t("set.tgRestoreNone"), "err");
       else if (msg === "tg-invalid-backup") UI.toast(t("set.tgRestoreBad"), "err");
+      else if (msg === "tg-too-large") UI.toast(t("set.tgRestoreTooBig"), "err");
       else UI.toast(t("set.tgRestoreFail") + ": " + msg, "err");
     }
   }
@@ -709,12 +730,12 @@
   }
 
   function showAuthScreen() {
-    const wasHidden = $("authScreen").hidden;
     document.body.classList.add("auth-locked");
     $("authScreen").hidden = false;
     UI.closeModal();
-    if (wasHidden || !$("authBody").innerHTML) renderAuth();
-    else { if ($("authLocalNote")) $("authLocalNote").textContent = t("auth.localOnly"); }
+    // Always re-render so a changed user list / language / first-run state
+    // never leaves a stale setup or login form on screen.
+    renderAuth();
   }
 
   function refreshAuthGate() {
@@ -911,7 +932,7 @@
         if (!confirm(t("cust.deleteWarn") + "\n" + c.name)) break;
         Store.deleteCustomer(id);
         UI.toast(t("cust.deleted"), "ok");
-        refreshCustList();
+        if (currentRoute().name === "customers") render(); else refreshCustList();
         break;
       }
       case "cust-newjob": navigate("#/intake/" + encodeURIComponent(id)); break;
@@ -941,7 +962,8 @@
       case "part-del": {
         const j = Store.job(id); if (!j) break;
         const idx = parseInt(el.getAttribute("data-index"), 10);
-        (j.parts || []).splice(idx, 1);
+        if (!isFinite(idx) || idx < 0 || !j.parts || idx >= j.parts.length) break;
+        j.parts.splice(idx, 1);
         Store.updateJob(id, { parts: j.parts });
         render(); break;
       }
@@ -966,7 +988,8 @@
       case "pay-del": {
         const j = Store.job(id); if (!j) break;
         const idx = parseInt(el.getAttribute("data-index"), 10);
-        (j.payments || []).splice(idx, 1);
+        if (!isFinite(idx) || idx < 0 || !j.payments || idx >= j.payments.length) break;
+        j.payments.splice(idx, 1);
         Store.updateJob(id, { payments: j.payments });
         render(); break;
       }
@@ -1001,25 +1024,27 @@
 
       case "warranty-save": {
         const j = Store.job(id); if (!j) break;
-        const days = Math.max(0, num("jWdays"));
+        const days = Math.max(0, Math.round(num("jWdays")));
         const policy = ($("jPolicy") || {}).value || j.warrantyPolicy || "keep";
-        j.warranty = j.warranty || { days: days, start: "", expiry: "" };
-        j.warranty.days = days;
+        const w = j.warranty && typeof j.warranty === "object" ? j.warranty : { days: days, start: "", expiry: "" };
+        w.days = days;
+        j.warranty = w;
         j.warrantyPolicy = policy;
         if (j.status === "Delivered" || j.status === "Closed (Warranty)") {
           const base = j.deliveredAt || new Date().toISOString();
           if (j.type === "WARRANTY" && policy === "keep") {
             const p = j.parentId ? Store.job(j.parentId) : null;
-            if (p && p.warranty && p.warranty.expiry) j.warranty.expiry = p.warranty.expiry;
-            else j.warranty.expiry = days > 0 ? Store.addDays(base, days) : "";
-            j.warranty.start = (j.warranty.start || (p && p.warranty && p.warranty.start) || "");
+            const pw = p && p.warranty ? p.warranty : null;
+            if (pw && pw.expiry) { w.start = pw.start || ""; w.expiry = pw.expiry; }
+            else { w.start = ""; w.expiry = ""; }
           } else {
-            j.warranty.start = days > 0 ? base : "";
-            j.warranty.expiry = days > 0 ? Store.addDays(base, days) : "";
+            w.start = days > 0 ? base : "";
+            w.expiry = days > 0 ? Store.addDays(base, days) : "";
           }
+        } else if (days === 0) {
+          w.start = ""; w.expiry = "";
         }
         Store.updateJob(id, {});
-        Store.save();
         UI.toast(t("toast.saved"), "ok"); render(); break;
       }
 
@@ -1038,13 +1063,7 @@
       case "photo-pick": pickPhoto(id); break;
       case "photo-del": await deletePhoto(id, el.getAttribute("data-photo")); break;
 
-      case "w-search": {
-        const q = str("wSearch");
-        const list = q ? Store.findParentCandidates(q) : [];
-        const box = $("wResults");
-        if (box) box.innerHTML = q ? Views.wResultsHTML(list) : "";
-        break;
-      }
+      case "w-search": warrantySearch(); break;
 
       case "tpl-save": {
         const type = ($("tplType") || {}).value;
@@ -1224,6 +1243,7 @@
     const id = ev.target.id;
     if (id === "dashSearch") refreshJobList();
     if (id === "custSearch") refreshCustList();
+    if (id === "wSearch") warrantySearch();
   });
 
   document.addEventListener("change", function (ev) {
@@ -1328,6 +1348,10 @@
 
   document.addEventListener("keydown", function (ev) {
     if (ev.key === "Escape") UI.closeModal();
+    if (ev.key === "Enter" && ev.target && ev.target.id === "wSearch") {
+      ev.preventDefault();
+      warrantySearch();
+    }
   });
 
   /* language toggle (top bar + login screen) */
@@ -1345,11 +1369,35 @@
   /* ================= BOOT ================= */
   window.addEventListener("hashchange", render);
 
+  /* Another tab wrote to the same device database: reload it so this tab never
+     saves stale state over the newer data. While a modal or a field is being
+     edited the screen is left alone (memory is already refreshed), otherwise
+     the view is re-rendered with the new data. */
+  window.addEventListener("storage", function (ev) {
+    if (ev.key !== "btechfix.db.v1") return;
+    Store.reloadFromStorage();
+    const desiredLang = Store.settings().lang === "en" ? "en" : "si";
+    if (desiredLang !== LANG) { LANG = desiredLang; setLang(LANG); }
+    if (!Store.currentUser()) { document.body.classList.remove("is-job"); showAuthScreen(); return; }
+    const m = $("modal");
+    const ae = document.activeElement;
+    const editing = ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.closest && ae.closest("#app, #modal");
+    renderChrome();
+    applyBrand();
+    if ((m && !m.hidden) || editing) return;
+    render();
+  });
+
   Store.init();
   Store.setChangeHandler(tgAutoSchedule);
+  Store.setSaveErrorHandler(function () { UI.toast(t("toast.saveFail"), "err"); });
   const savedLang = Store.settings().lang;
   if (savedLang === "en") LANG = "en";
   setLang(LANG);
+  const recovered = Store.recovery();
+  if (recovered) {
+    setTimeout(function () { UI.toast(t("toast.dbRecovered"), "err"); }, 500);
+  }
   Store.restoreSession();
   if (!location.hash) location.hash = "#/dashboard";
 
